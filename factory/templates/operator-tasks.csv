@@ -1,0 +1,9 @@
+operator,task,training_minutes,elapsed_minutes,assistance,success,legacy_minutes,evidence_file
+Operator 1,New small cabinet,,,,,,
+Operator 1,Continuous multi-cabinet layout,,,,,,
+Operator 1,"Modify, undo and redo",,,,,,
+Operator 1,Export English review pack,,,,,,
+Operator 2,New small cabinet,,,,,,
+Operator 2,Continuous multi-cabinet layout,,,,,,
+Operator 2,"Modify, undo and redo",,,,,,
+Operator 2,Export English review pack,,,,,,

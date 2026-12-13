@@ -1,0 +1,56 @@
+"""UI1: preferences and layout persist across launches, and Reset workspace restores a usable view without touching
+the document. Run twice with the same preferences folder:
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui1_layout.FCMacro audit/evidence/ui/UI1/layout \
+        --preferences <folder> --env FORMAMILL_PHASE=1
+    ... the same with FORMAMILL_PHASE=2
+"""
+import json
+import os
+from pathlib import Path
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+phase = os.environ.get("FORMAMILL_PHASE", "1")
+W = Gui.getMainWindow()
+
+
+def run():
+    from formamill.shell import current
+    from formamill.fixtures import syn_f01
+    from formamill.freecad_host import new_document
+    from formamill.ui.views.capture import screenshot
+    shell = current()
+    W.showNormal()
+    W.resize(1280, 720)
+    Qt.QApplication.processEvents()
+    doc = new_document(syn_f01())
+    shell.set_stage("design")
+    Qt.QApplication.processEvents()
+    facts = {"phase": phase}
+    if phase == "1":
+        shell.set_theme("dark")
+        shell.toggle_left()
+        facts.update(left=shell.left.isVisible(), theme=shell.prefs.theme, stored_layouts=shell.prefs.layouts)
+    else:
+        revision = shell.context.revision()
+        undo = doc.UndoCount
+        facts.update(restored_left=shell.left.isVisible(), restored_theme=shell.prefs.theme)
+        screenshot(W).save(str(out / f"phase2-restored.png"))
+        shell.reset_workspace()
+        Qt.QApplication.processEvents()
+        facts.update(after_reset_left=shell.left.isVisible(), after_reset_right=shell.right.isVisible(),
+                     document_untouched=shell.context.revision() == revision and doc.UndoCount == undo)
+        shell.set_theme("system")
+    screenshot(W).save(str(out / f"phase{phase}.png"))
+    (out / f"layout-phase{phase}.json").write_text(json.dumps(facts, indent=1, default=str))
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    W.close()
+    QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+QtCore.QTimer.singleShot(3000, run)

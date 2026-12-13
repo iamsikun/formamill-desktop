@@ -1,0 +1,29 @@
+# Machine and shop information
+
+- Shop and site:
+- Owner and approving role:
+- Machine manufacturer, model, serial or asset number:
+- Machine nameplate photo filename:
+- Controller hardware and firmware:
+- CAM/saw application and exact version:
+- Application screenshot filename:
+- Confirmed route (saw, CNC nesting, or explicit split process):
+- Accepted input, native CAM file and output filenames with SHA-256:
+- Job axes, positive directions, front/back and datum/origin:
+- Input/output units and coordinate precision:
+- Usable travel, clearances, stock sizes and spoilboard/fence references:
+- Material and actual thickness range:
+- Tool numbers, type, diameter and allowed operations:
+- Holding, support and loading orientation:
+- Face access, flips and physical reference points:
+- Kerf, trim and cut-direction conventions if saw:
+- Minimum spacing, entry/exit and fixture clearance if CNC:
+- Supported and external operations with evidence:
+- Approved profile version and adapter/version:
+- Shop tolerance for board size:
+- Shop tolerance for holes, depth and position:
+- Shop tolerance for edge and fit:
+- Label printer model, driver, resolution, label size, stock and barcode preference:
+- Target computer OS, version, CPU architecture, RAM and storage:
+- Rollback procedure and prior accepted software/profile:
+- Operator identity, date and approval evidence:

@@ -1,0 +1,148 @@
+"""UI8 budgets, measured in the engine (never estimated):
+
+- Inspector update after a selection change: under 50 ms (median and p95 over 30 changes, 24-cabinet fixture).
+- Palette open: under 30 ms (median and p95 over 30 opens).
+- Check refresh on F07: under 0.5 s (compile plus the Check panels). F07 is a private project
+  (fixtures/private/projects/F07/project.json, git-ignored, G5); only timings are written, never its contents. When it
+  is missing the probe says so and measures nothing for it.
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_budgets.FCMacro audit/evidence/ui/UI8/budgets
+"""
+import json
+import os
+from pathlib import Path
+import statistics
+import time
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+out.mkdir(parents=True, exist_ok=True)
+root = Path(os.environ["FORMAMILL_ROOT"])
+W = Gui.getMainWindow()
+import platform
+import sys
+
+R = {"machine": platform.machine(), "platform": sys.platform, "engine": App.Version()[:3]}
+
+
+def foreground_speed():
+    """Windows 11 power-throttles (EcoQoS) a process whose window is in the background, which the probe's window is
+    while someone works at the PC: the same Python loop ran 3.5x slower in the engine than in a console. A person using
+    FormaMill has it in the foreground, unthrottled; opt this process out so the budgets measure that case."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class State(ctypes.Structure):      # PROCESS_POWER_THROTTLING_STATE
+        _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.SetProcessInformation.restype = wintypes.BOOL
+    state = State(1, 1, 0)              # EXECUTION_SPEED controlled, throttling off
+    ok = k.SetProcessInformation(k.GetCurrentProcess(), 4, ctypes.byref(state), ctypes.sizeof(state))  # ProcessPowerThrottling
+    return "opted out of power throttling" if ok else f"opt-out failed (error {ctypes.get_last_error()})"
+
+
+def stats(values):
+    values = sorted(values)
+    return {"n": len(values), "median_ms": round(statistics.median(values), 2),
+            "p95_ms": round(values[min(len(values) - 1, int(len(values) * 0.95))], 2), "max_ms": round(values[-1], 2)}
+
+
+def settle():
+    for _ in range(3):
+        Qt.QApplication.processEvents()
+        # The probe runs inside one timer callback, where deleteLater() never runs on its own (in the app the event
+        # loop deletes replaced Inspector pages as soon as control returns to it). Flush them here, outside the timed
+        # spans, so they are not deleted inside a later measurement.
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
+def run():
+    try:
+        from formamill.shell import current
+        from formamill.fixtures import batch
+        from formamill.freecad_host import new_document
+        shell = current()
+        R["windows_power_throttling"] = foreground_speed()
+        W.showNormal()
+        W.resize(1440, 900)
+        doc = new_document(batch())
+        shell.set_stage("design")
+        settle()
+        ids = sorted(batch()["instances"])
+        # Inspector: time from the selection change to the Inspector's finished rebuild.
+        samples, sync, inspector_only, paint = [], [], [], []
+        for i in range(30):
+            iid = ids[i % len(ids)]
+            started = time.perf_counter()
+            shell.context.select([iid])
+            t_select = time.perf_counter()
+            shell.inspector.refresh()          # what the selection hook runs first
+            t_inspector = time.perf_counter()
+            # The Inspector on screen: lay out and paint the Inspector page alone.
+            shell.right.repaint()
+            t_painted = time.perf_counter()
+            shell.refresh()                    # the other panels (Outliner, viewport labels, status)
+            settle()
+            done = time.perf_counter()
+            inspector_only.append((t_inspector - t_select) * 1000)
+            samples.append((t_painted - started) * 1000)
+            paint.append((t_painted - t_inspector) * 1000)
+            sync.append((done - started) * 1000)
+        R["inspector_after_selection"] = {**stats(samples), "budget_ms": 50,
+                                          "measured_as": "selection change, Inspector rebuild, and the Inspector panel laid out and painted",
+                                          "inspector_rebuild": stats(inspector_only), "inspector_paint": stats(paint),
+                                          "whole_window_after_selection": stats(sync)}
+        # Palette open.
+        samples = []
+        for _ in range(30):
+            shell.palette.hide()
+            settle()
+            started = time.perf_counter()
+            shell.palette.open()
+            samples.append((time.perf_counter() - started) * 1000)
+        shell.palette.hide()
+        R["palette_open"] = {**stats(samples), "budget_ms": 30, "samples_ms": [round(x, 2) for x in samples]}
+        # Check refresh on F07.
+        f07 = root / "fixtures" / "private" / "projects" / "F07" / "project.json"
+        if f07.is_file():
+            p = json.loads(f07.read_text(encoding="utf-8"))
+            for name in list(App.listDocuments()):
+                App.closeDocument(name)
+            new_document(p)
+            shell.set_stage("check")
+            settle()
+            samples, compile_ms = [], []
+            for _ in range(10):
+                shell.context._cache = (None, None, None)       # force a recompute, as after an edit
+                started = time.perf_counter()
+                shell.check.refresh()
+                settle()
+                samples.append((time.perf_counter() - started) * 1000)
+                compile_ms.append(shell.context.last_compile_ms)
+            R["check_refresh_f07"] = {**stats(samples), "budget_ms": 500, "compile": stats(compile_ms),
+                                      "boards": len(shell.context.compiled()["parts"]),
+                                      "issues": len(shell.context.compiled()["issues"])}
+            shell.set_stage("design")
+        else:
+            R["check_refresh_f07"] = {"status": "BLOCKED", "missing": str(f07.relative_to(root))}
+        R["status"] = "PASS" if (R["inspector_after_selection"]["p95_ms"] < 50 and R["palette_open"]["p95_ms"] < 30
+                                 and R["check_refresh_f07"].get("p95_ms", 1e9) < 500) else "FAIL"
+    except Exception:
+        R["error"] = traceback.format_exc()
+    (out / "budgets.json").write_text(json.dumps(R, indent=1, default=str), encoding="utf-8")
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    W.close()
+    QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+QtCore.QTimer.singleShot(3000, run)

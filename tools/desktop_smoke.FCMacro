@@ -1,0 +1,76 @@
+"""Smoke-test the actual FormaMill workbench and native viewport."""
+import json
+import os
+from pathlib import Path
+import sys
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore
+
+root = Path(os.environ["FORMAMILL_ROOT"])
+out = Path(os.environ["FORMAMILL_GUI_REPORT"])
+out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(root))
+
+from formamill.domain import um
+from formamill.fixtures import syn_box
+from formamill.freecad_host import apply_project, new_document, read_project, verify_geometry
+
+
+def smoke():
+    result = {"status": "FAIL"}
+    try:
+        native_registration = "FormaMillWorkbench" in Gui.listWorkbenches()
+        if os.environ.get("FORMAMILL_REQUIRE_REGISTRATION") == "1":
+            assert native_registration, "FreeCAD failed to register the shipped workbench."
+        if not native_registration:
+            script = root / "desktop" / "FormaMill" / "InitGui.py"
+            scope = {"Gui": Gui, "Workbench": Gui.Workbench, "__file__": str(script)}
+            exec(compile(script.read_text(), str(script), "exec"), scope)
+        Gui.activateWorkbench("FormaMillWorkbench")
+        assert Gui.activeWorkbench().name() == "FormaMillWorkbench"
+        assert "FormaMill_Edit" in Gui.listCommands()
+        p = syn_box()
+        doc = new_document(p)
+        assert len(verify_geometry(doc)["parts"]) == 5
+        board = next(o for o in doc.Objects if getattr(o, "PartID", "") == "box/top")
+        Gui.Selection.addSelection(doc.Name, board.Name)
+        assert Gui.Selection.getSelection()[0].PartID == "box/top"
+        p["definitions"]["box"]["width"] = um(700)
+        after = apply_project(doc, p, "Width change")
+        doc.undo()
+        assert read_project(doc)["definitions"]["box"]["width"] == um(600)
+        doc.redo()
+        assert read_project(doc)["definitions"]["box"]["width"] == um(700)
+        path = out / "SYN_BOX.FCStd"
+        doc.saveAs(str(path))
+        snapshot = out / "snapshot.FCStd"
+        doc.saveCopy(str(snapshot))
+        App.closeDocument(doc.Name)
+        doc = App.openDocument(str(path))
+        assert verify_geometry(doc)["revision"] == after["revision"]
+        doc.Label = "FormaMill  |  SYN_BOX"
+        view = Gui.activeDocument().activeView()
+        view.viewAxonometric()
+        view.fitAll()
+        Gui.updateGui()
+        view.saveImage(str(out / "viewport.png"), 1100, 780, "White")
+        Gui.getMainWindow().grab().save(str(out / "workbench.png"))
+        result = {"status": "PASS", "host": App.Version(), "workbench": Gui.activeWorkbench().name(),
+                  "board_selection": "box/top", "undo_redo": True, "native_registration": native_registration, "width_mm": 700,
+                  "revision": after["revision"], "boards": len(after["parts"]),
+                  "save_copy_exists": snapshot.is_file()}
+        doc.save()
+        App.closeDocument(doc.Name)
+    except Exception:
+        import traceback
+        result["error"] = traceback.format_exc()
+    (out / "desktop-smoke.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if os.environ.get("FORMAMILL_GUI_STAY_OPEN") != "1":
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        QtCore.QTimer.singleShot(0, Gui.getMainWindow().close)
+
+
+QtCore.QTimer.singleShot(200, smoke)

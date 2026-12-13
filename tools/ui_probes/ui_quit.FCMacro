@@ -1,0 +1,44 @@
+"""Quit as a person does: open SYN_F01, select a cabinet, choose Quit (Std_Quit) and answer the save-changes dialog
+with Don't Save. The engine must exit with code 0 (a macro calling QApplication.quit() with documents still open
+skips that dialog and aborts in PySide's teardown; no person can reach that path).
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_quit.FCMacro audit/evidence/ui/UI8/quit/run --timeout 90
+"""
+import os, json
+from pathlib import Path
+from PySide6 import QtCore, QtWidgets as Qt
+import FreeCAD as App, FreeCADGui as Gui
+out=Path(os.environ["FORMAMILL_UI_PROBE_OUT"]); out.mkdir(parents=True, exist_ok=True)
+def run():
+    from formamill import fixtures
+    from formamill.freecad_host import new_document
+    from formamill.shell import current
+    d=new_document(fixtures.syn_f01()); s=current(); s.set_stage("design"); s.context.select(["center"]); s.refresh()
+    for _ in range(20): Qt.QApplication.processEvents()
+    if "open" == "closed":
+        for n in list(App.listDocuments()): App.closeDocument(n)
+        for _ in range(20):
+            Qt.QApplication.processEvents(); QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    (out/"ok.txt").write_text("before quit")
+    def discard():
+        m = Qt.QApplication.activeModalWidget()
+        found = []
+        if m is not None:
+            for b in m.findChildren(Qt.QAbstractButton):
+                found.append(b.text())
+            box = m if isinstance(m, Qt.QMessageBox) else None
+            target = None
+            if box is not None:
+                for b in box.buttons():
+                    if box.buttonRole(b) == Qt.QMessageBox.DestructiveRole:
+                        target = b
+            if target is None:
+                target = next((b for b in m.findChildren(Qt.QAbstractButton) if any(w in b.text().lower() for w in ("discard", "don", "no", "不保存", "放弃"))), None)
+            (out/"dialog.txt").write_text(repr(found) + " -> " + (target.text() if target else "none"))
+            if target is not None:
+                target.click()
+        else:
+            (out/"dialog.txt").write_text("no modal")
+    QtCore.QTimer.singleShot(1500, discard)
+    Gui.runCommand("Std_Quit")
+QtCore.QTimer.singleShot(2500, run)

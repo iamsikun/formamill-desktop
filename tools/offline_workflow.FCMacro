@@ -1,0 +1,375 @@
+"""Collect evidence from the installed workbench's offline core commands."""
+from datetime import datetime
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import platform
+from shutil import copytree
+import subprocess
+from tempfile import mkdtemp
+import time
+import traceback
+from zipfile import ZipFile
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtGui, QtWidgets as Qt
+
+from formamill.freecad_host import read_project, verify_geometry
+from formamill.domain import digest
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def windows_snapshot():
+    if os.name != "nt":
+        return None
+    query = r"""
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $rules = @()
+    if ($env:FORMAMILL_VERIFY_FIREWALL_GROUP) {
+      $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $env:FORMAMILL_VERIFY_FIREWALL_GROUP |
+        ForEach-Object {
+          @{
+            program = ($_ | Get-NetFirewallApplicationFilter).Program
+            direction = $_.Direction.ToString(); action = $_.Action.ToString()
+            enabled = $_.Enabled.ToString(); profile = $_.Profile.ToString()
+          }
+        })
+    }
+    @{
+      os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber, ProductType, OSArchitecture
+      computer = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer, Model, TotalPhysicalMemory
+      processors = @(Get-CimInstance Win32_Processor | Select-Object Name, Architecture, NumberOfCores)
+      graphics = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion)
+      active_adapters = @(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object Name, InterfaceDescription)
+      default_routes = @(Get-NetRoute | Where-Object DestinationPrefix -in '0.0.0.0/0','::/0' | Select-Object DestinationPrefix, InterfaceIndex)
+      firewall_profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object Name, Enabled)
+      firewall_rules = $rules
+    } | ConvertTo-Json -Depth 4 -Compress
+    """
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", query],
+                            check=True, timeout=35, capture_output=True, encoding="utf-8-sig")
+    return json.loads(result.stdout)
+
+
+def check_windows(snapshot, connected_diagnostic):
+    if snapshot is None:
+        return
+    os_info = snapshot["os"]
+    # Collect Windows 10 diagnostics too. The Windows 11 acceptance check stays in verify_s14.
+    assert os_info["ProductType"] == 1 and int(os_info["BuildNumber"]) >= 10240, "Windows 10 or later required."
+    assert snapshot["processors"] and all(cpu["Architecture"] == 9 for cpu in snapshot["processors"]), "x64 OS required."
+    if connected_diagnostic:
+        return None
+    if not snapshot["active_adapters"] and not snapshot["default_routes"]:
+        return "adapters-disconnected"
+    if not os.environ.get("FORMAMILL_VERIFY_FIREWALL_GROUP"):
+        raise ValueError("Disconnect network adapters and retry.")
+    programs = {os.path.normcase(str(Path(exe).resolve())) for exe in (
+        QtCore.QCoreApplication.applicationFilePath(), os.environ["FORMAMILL_WORKER"],
+    )}
+    blocked = {(os.path.normcase(str(Path(rule["program"]).resolve())), rule["direction"])
+               for rule in snapshot["firewall_rules"]
+               if (rule["action"], rule["enabled"], rule["profile"]) == ("Block", "True", "Any")}
+    assert {(exe, direction) for exe in programs for direction in ("Inbound", "Outbound")} <= blocked, (
+        "Missing active inbound or outbound isolation rule for FreeCAD or its worker."
+    )
+    assert len(snapshot["firewall_profiles"]) == 3 and all(profile["Enabled"] for profile in snapshot["firewall_profiles"])
+    return "application-firewall"
+
+
+def choose_sources(main):
+    configured = os.environ.get("FORMAMILL_VERIFY_SOURCES")
+    if configured:
+        sources = [Path(path) for path in json.loads(configured)]
+    else:
+        paths, _ = Qt.QFileDialog.getOpenFileNames(main, "Select private SKP reference files", "", "SketchUp (*.skp)")
+        sources = list(map(Path, paths))
+    assert sources and all(path.is_file() and path.suffix.lower() == ".skp" for path in sources), "Select at least one original SKP."
+    return sources
+
+
+def drive_dialog(command, kind, fill):
+    """Drive the command's own modal form and propagate any interaction error."""
+    calls = []
+    handled = None
+
+    def handle():
+        nonlocal handled
+        widget = Qt.QApplication.activeModalWidget()
+        if widget is None:
+            return
+        try:
+            if calls:
+                if widget is handled and widget.isVisible():
+                    raise ValueError(f"Dialog did not accept the supplied input for {command}.")
+                if isinstance(widget, Qt.QMessageBox):
+                    raise ValueError(widget.text())
+                raise ValueError(f"Unexpected second dialog for {command}.")
+            assert isinstance(widget, kind), f"Unexpected dialog for {command}."
+            handled = widget
+            fill(widget)
+            calls.append(None)
+            widget.accept()
+        except Exception as exc:
+            calls.append(exc)
+            if isinstance(widget, Qt.QDialog):
+                widget.reject()
+
+    timer = QtCore.QTimer()
+    timer.timeout.connect(handle)
+    timer.start(200)
+    try:
+        Gui.runCommand(command)
+    finally:
+        timer.stop()
+    assert calls, f"No dialog opened for {command}."
+    for error in calls:
+        if error:
+            raise error
+
+
+def file_command(command, target):
+    def select(dialog):
+        is_folder = target.is_dir()
+        dialog.setDirectory(str(target if is_folder else target.parent))
+        entry = dialog.findChild(Qt.QLineEdit, "fileNameEdit")
+        assert entry is not None, f"Missing file name input for {command}."
+        entry.setText(str(target) if is_folder else target.name)
+    drive_dialog(command, Qt.QFileDialog, select)
+
+
+def wait_for(description, check, timeout):
+    loop = QtCore.QEventLoop()
+    result = []
+    errors = []
+
+    def poll():
+        try:
+            if value := check():
+                result.append(value)
+                loop.quit()
+        except Exception as exc:
+            errors.append(exc)
+            loop.quit()
+
+    timer = QtCore.QTimer()
+    timer.timeout.connect(poll)
+    timer.start(100)
+    deadline = QtCore.QTimer()
+    deadline.setSingleShot(True)
+    deadline.timeout.connect(loop.quit)
+    deadline.start(timeout * 1000)
+    loop.exec()
+    timer.stop()
+    deadline.stop()
+    if errors:
+        raise errors[0]
+    if not result:
+        raise TimeoutError(f"Timed out waiting for {description}.")
+    return result[0]
+
+
+def message_done(expected):
+    box = Qt.QApplication.activeModalWidget()
+    if isinstance(box, Qt.QMessageBox):
+        message = box.text()
+        okay = box.icon() == Qt.QMessageBox.Information and expected.exists()
+        box.accept()
+        assert okay, message
+        return message
+    return None
+
+
+def reference_ready(prior):
+    message = Qt.QApplication.activeModalWidget()
+    if isinstance(message, Qt.QMessageBox):
+        text = message.text()
+        message.accept()
+        raise ValueError(text)
+    doc = App.ActiveDocument
+    if doc and doc.Name != prior and hasattr(doc.getObject("Reference"), "FacetAudit"):
+        return doc
+    return None
+
+
+def read_job(path, revision, part_ids):
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["revision"] == revision and manifest["part_ids"] == part_ids
+        assert manifest["status"] == "reference" and not manifest["machine_ready"] and not manifest["production_eligible"]
+        required = {"project.FCStd", "project.json", "bom.json", "operations.json", "purchasing.json",
+                    "nesting.json", "drawings.pdf", "labels.pdf", "quote.pdf", "parts.csv"}
+        assert required <= manifest["files"].keys()
+        assert set(archive.namelist()) == manifest["files"].keys() | {"manifest.json"}
+        for name, digest in manifest["files"].items():
+            assert sha256(archive.read(name)).hexdigest() == digest, name
+        index = json.loads(archive.read("reference-dxf/index.json"))["board_files"]
+        assert sorted(board["part_id"] for board in index) == part_ids
+        assert all(board["file"] in manifest["files"] for board in index), "DXF index contains a non-archive path."
+    return {"sha256": sha(path), "boards": len(part_ids), "verified_files": len(manifest["files"])}
+
+
+def read_render(folder, revision, part_ids):
+    data = json.loads((folder / "render-manifest.json").read_text(encoding="utf-8"))
+    assert data["revision"] == revision and data["part_ids"] == part_ids
+    assert data["engine"] == "Mitsuba" and data["engine_version"] == "3.9.1"
+    assert data["settings_sha256"] == digest(json.loads((folder / "settings.json").read_text(encoding="utf-8")))
+    assert set(data["views"]) == {"overview", "elevation", "detail"}
+    for view in data["views"].values():
+        path = folder / view["file"]
+        image = QtGui.QImage(str(path))
+        assert not image.isNull() and [image.width(), image.height()] == data["dimensions"]
+        assert sha(path) == view["sha256"]
+        assert sha(folder / view["preview"]) == view["preview_sha256"]
+    return {"engine": data["engine"], "engine_version": data["engine_version"], "dimensions": data["dimensions"],
+            "views": data["views"], "settings_sha256": data["settings_sha256"]}
+
+
+def verify(main, output):
+    started = time.perf_counter()
+    connected_diagnostic = os.environ.get("FORMAMILL_VERIFY_CONNECTED_DIAGNOSTIC") == "1"
+    report_path = output / "offline-core-workflow.json"
+    screen = main.screen()
+    report = {"workflow_status": "RUNNING", "started_at": datetime.now().astimezone().isoformat(),
+              "mode": "connected-diagnostic" if connected_diagnostic else "offline-workflow",
+              "windows_offline_verified": False,
+              "platform": platform.platform(), "machine": platform.machine(), "freecad": App.Version(),
+              "launcher_clock_local": os.environ.get("FORMAMILL_VERIFY_LAUNCH_CLOCK"),
+              "display": {"dpi": screen.logicalDotsPerInch(), "scale": screen.devicePixelRatio(),
+                          "width": screen.size().width(), "height": screen.size().height()}, "steps": []}
+
+    def write():
+        report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def record(name, **details):
+        screenshot = f"{len(report['steps'])+1:02d}-{name}.png"
+        Gui.updateGui()
+        assert main.grab().save(str(output / screenshot)), f"Unable to write {screenshot}."
+        report["steps"].append({"name": name, "seconds": round(time.perf_counter() - started, 3),
+                                "screenshot": screenshot, **details})
+        write()
+
+    try:
+        doc = App.ActiveDocument
+        assert Gui.activeWorkbench().name() == "FormaMillWorkbench" and "FormaMill_Edit" in Gui.listCommands()
+        assert doc and read_project(doc)["id"] == "SYN_BOX", "Cold launch did not open SYN_BOX."
+        assert len(verify_geometry(doc)["parts"]) == 5
+        record("cold-start")
+        report["windows_before"] = windows_snapshot()
+        report["windows_network_isolation"] = check_windows(report["windows_before"], connected_diagnostic)
+        write()
+        sources = choose_sources(main)
+
+        board = next(obj for obj in doc.Objects if getattr(obj, "PartID", None) == "box/top")
+        Gui.Selection.addSelection(doc.Name, board.Name)
+
+        def change_width(dialog):
+            form = dialog.layout()
+            field = next(field for field in dialog.findChildren(Qt.QDoubleSpinBox)
+                         if form.labelForField(field).text() == "Width (mm)")
+            assert field.value() == 600
+            field.setValue(700)
+
+        from formamill.ui.views import automation
+        if automation.active():
+            # The FormaMill window: the Inspector replaces the modal editor (UI2).
+            Gui.runCommand("FormaMill_Edit")
+            automation.set_cabinet_size("box", "width", 700)
+        else:
+            drive_dialog("FormaMill_Edit", Qt.QDialog, change_width)
+        doc.undo()
+        assert read_project(doc)["definitions"]["box"]["width"] == 600000
+        doc.redo()
+        assert read_project(doc)["definitions"]["box"]["width"] == 700000
+        compiled = verify_geometry(doc)
+        revision = compiled["revision"]
+        part_ids = sorted(row["part_id"] for row in compiled["parts"] if row["classification"] == "make")
+        record("native-edit", revision=revision, width_mm=700, undo_redo=True)
+
+        native = output / "SYN_BOX 验证.FCStd"
+        portable = output / "SYN_BOX 验证.fmill"
+        doc.saveAs(str(native))
+        file_command("FormaMill_Save", portable)
+        assert portable.is_file()
+        App.closeDocument(doc.Name)
+        native_doc = App.openDocument(str(native))
+        assert verify_geometry(native_doc)["revision"] == revision
+        App.closeDocument(native_doc.Name)
+        file_command("FormaMill_Open", portable)
+        doc = App.ActiveDocument
+        assert doc and verify_geometry(doc)["revision"] == revision
+        record("reopen", portable_sha256=sha(portable), native_sha256=sha(native))
+
+        job = output / "SYN_BOX 工单.zip"
+        file_command("FormaMill_Export", job)
+        wait_for("local job export", lambda: message_done(job), 180)
+        record("export", **read_job(job, revision, part_ids))
+
+        for source in sources:
+            file_command("FormaMill_Import", source)
+            imported = wait_for("SKP reference", lambda: reference_ready(doc.Name), 240)
+            group = imported.getObject("Reference")
+            assert group.SourceHash == sha(source) and len(group.Group) > 0
+            assert all(obj.Mesh.CountFacets > 0 for obj in group.Group)
+            record("skp-import", source=source.name, sha256=group.SourceHash, mesh_objects=len(group.Group),
+                   facet_differences=json.loads(group.FacetAudit))
+            App.closeDocument(imported.Name)
+            App.setActiveDocument(doc.Name)
+
+        render = output / "Render 验证"
+        Gui.runCommand("FormaMill_Render")
+        panel = wait_for("render panel", lambda: next((w for w in Qt.QApplication.topLevelWidgets()
+                         if w.objectName() == "FMStudio" and w.isVisible()), None), 15)
+        wait_for("preview", panel.final.isEnabled, 180)
+        panel.mode(True)
+        for view, checkbox in panel.views.items():
+            checkbox.setChecked(view in ("overview", "elevation", "detail"))
+        panel.final.trigger()
+        assert panel.operation, panel.status.text()
+        wait_for("Mitsuba", panel.final.isEnabled, 720)
+        assert panel.service.outputs.tasks[panel.operation]["state"] == "ready", panel.status.text()
+        copytree(panel.folder, render)
+        record("render", **read_render(render, revision, part_ids))
+        panel.close()
+
+        report["windows_after"] = windows_snapshot()
+        assert check_windows(report["windows_after"], connected_diagnostic) == report["windows_network_isolation"]
+        report["windows_offline_verified"] = report["windows_network_isolation"] is not None
+        report["workflow_status"] = "PASS"
+    except Exception:
+        report["workflow_status"] = "FAIL"
+        report["error"] = traceback.format_exc()
+    finally:
+        report["finished_at"] = datetime.now().astimezone().isoformat()
+        write()
+
+    return report
+
+
+def run():
+    main = Gui.getMainWindow()
+    configured = os.environ.get("FORMAMILL_VERIFY_OUTPUT")
+    parent = configured or Qt.QFileDialog.getExistingDirectory(main, "Choose an evidence folder outside the installation")
+    if not parent:
+        return
+    output = Path(mkdtemp(prefix="FormaMill 验证 ", dir=parent))
+    result = verify(main, output)
+    if configured:
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        main.close()
+    else:
+        dialog = Qt.QMessageBox.information if result["workflow_status"] == "PASS" else Qt.QMessageBox.warning
+        dialog(main, "FormaMill offline verification", f"Core workflow: {result['workflow_status']}\nEvidence: {output}")
+
+
+QtCore.QTimer.singleShot(200, run)

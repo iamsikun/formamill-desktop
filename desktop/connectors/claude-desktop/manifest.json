@@ -1,0 +1,27 @@
+{
+  "manifest_version": "0.3",
+  "name": "formamill",
+  "display_name": "FormaMill",
+  "version": "0.1.0",
+  "description": "Connect to your open FormaMill project for design, review and previewed edits.",
+  "author": {"name": "FormaMill"},
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/start.cjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/start.cjs", "${user_config.launch_file}"]
+    }
+  },
+  "user_config": {
+    "launch_file": {
+      "type": "file",
+      "title": "FormaMill launch file",
+      "description": "Select claude-launch.json generated for your installation by FormaMill.",
+      "required": true
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {"platforms": ["darwin", "win32"], "runtimes": {"node": ">=18"}}
+}

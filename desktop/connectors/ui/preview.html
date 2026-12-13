@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FormaMill preview</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 14px; color: CanvasText; background: Canvas; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  p { font-size: 13px; margin: 8px 0; overflow-wrap: anywhere; }
+  canvas { width: 100%; height: 160px; color: #38829d; }
+  .table { max-height: 175px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: start; padding: 6px 7px; overflow-wrap: anywhere; border-bottom: 1px solid GrayText; }
+  td:first-child { max-width: 220px; }
+  footer { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+  button { min-height: 32px; padding: 4px 12px; border: 1px solid GrayText; border-radius: 5px; cursor: pointer; }
+  button:disabled { cursor: default; }
+  #apply { color: #fff; background: #226257; }
+  #apply:disabled { opacity: .6; }
+</style>
+<h1 id="title">FormaMill preview</h1>
+<p id="objects"></p>
+<canvas id="geometry" width="680" height="220" hidden></canvas>
+<div class="table" id="table-wrap" hidden>
+  <table><thead><tr><th id="field"></th><th id="before"></th><th id="after"></th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<p id="issues"></p>
+<p id="status" role="status" aria-live="polite"></p>
+<footer>
+  <button id="apply" type="button" disabled></button>
+  <button id="undo" type="button" hidden></button>
+</footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const localized = {
+  en: {title:'FormaMill preview', field:'Field', before:'Before', after:'After', objects:'Objects',
+       apply:'Apply approved edit', undo:'Undo edit', new:'New', worse:'Worsened', existing:'Existing', fixed:'Resolved',
+       approve:'Review and approve in the FormaMill Design Assistant before applying.', blocked:'This preview cannot be applied.',
+       applied:'Edit applied.', undone:'Edit undone.', wait:'Waiting for FormaMill…', unavailable:'Could not contact FormaMill.',
+       unknown:'Check operation status before retrying this edit.'},
+  zh: {title:'FormaMill 修改预览', field:'字段', before:'原值', after:'新值', objects:'受影响对象',
+       apply:'应用已批准修改', undo:'撤销修改', new:'新增', worse:'恶化', existing:'已有', fixed:'已解决',
+       approve:'请先在 FormaMill 设计助手中审阅和批准。', blocked:'此预览无法应用。',
+       applied:'修改已应用。', undone:'修改已撤销。', wait:'正在等待 FormaMill…', unavailable:'无法连接 FormaMill。',
+       unknown:'请先查询操作状态，再决定是否重试。'}
+};
+let strings = localized.en;
+let parentOrigin = null;
+let nextId = 1;
+let preview = null;
+let receipt = null;
+let operation = null;
+let waiting = false;
+const pending = new Map();
+const units = new Set(['width','depth','height','thickness','back','toe','gap','allowance','shelf_front_clearance','shelf_side_clearance']);
+
+function send(message) {
+  window.parent.postMessage({jsonrpc:'2.0', ...message}, parentOrigin && parentOrigin !== 'null' ? parentOrigin : '*');
+}
+function request(method, params) {
+  const id = ++nextId;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(strings.unknown)); }, 30000);
+    pending.set(id, {resolve, reject, timer});
+    send({id, method, params});
+  });
+}
+function updateButtons() {
+  $('apply').disabled = waiting || !preview?.can_apply || !!receipt;
+  $('undo').hidden = !receipt?.result;
+  $('undo').disabled = waiting || receipt?.undone;
+}
+function language(locale) {
+  document.documentElement.lang = locale?.startsWith('zh') ? 'zh' : 'en';
+  strings = localized[document.documentElement.lang];
+  for (const id of ['title','field','before','after','apply','undo']) $(id).textContent = strings[id];
+}
+function fieldValue(value, path) {
+  if (typeof value === 'number' && (units.has(path.at(-1)) || path.includes('shelves'))) {
+    return `${value / 1000} mm`;
+  }
+  return value === null || value === undefined ? '—' : JSON.stringify(value);
+}
+function draw(rows) {
+  const canvas = $('geometry');
+  const context = canvas.getContext('2d');
+  const edges = [];
+  for (const part of (rows ?? []).slice(0, 300)) {
+    if (![part.origin, part.finished, part.axes].every(a => Array.isArray(a) && a.length === 3)) continue;
+    if (!part.axes.every(axis => Array.isArray(axis) && axis.length === 3)) continue;
+    const corners = Array.from({length:8}, (_, mask) => {
+      const [x,y,z] = part.origin.map((origin,j) => origin + part.finished.reduce(
+        (sum,n,i) => sum + (mask & (1 << i) ? n * part.axes[i][j] : 0), 0));
+      return [x + y/2, -z - y/3];
+    });
+    if (!corners.every(point => point.every(Number.isFinite))) continue;
+    for (let i = 0; i < 8; i++) for (const bit of [1,2,4]) {
+      if (!(i & bit)) edges.push([corners[i], corners[i | bit]]);
+    }
+  }
+  canvas.hidden = edges.length === 0;
+  if (!edges.length) return;
+  const points = edges.flat();
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const scale = Math.min((canvas.width-32) / Math.max(1, Math.max(...xs)-left),
+                         (canvas.height-24) / Math.max(1, Math.max(...ys)-top));
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.beginPath();
+  for (const [a,b] of edges) {
+    context.moveTo(16+(a[0]-left)*scale, 12+(a[1]-top)*scale);
+    context.lineTo(16+(b[0]-left)*scale, 12+(b[1]-top)*scale);
+  }
+  context.strokeStyle = getComputedStyle(canvas).color;
+  context.lineWidth = 1.4;
+  context.stroke();
+}
+function render(result) {
+  const envelope = result?.structuredContent;
+  if (!envelope?.ok || typeof envelope.data?.proposal !== 'string' || !envelope.data.change) {
+    $('status').textContent = envelope?.error?.message ?? strings.unavailable;
+    return;
+  }
+  if (envelope.data.proposal === preview?.proposal) return;
+  preview = envelope.data;
+  receipt = null;
+  operation = `card-${crypto.randomUUID()}`;
+  const change = preview.change;
+  $('objects').textContent = `${strings.objects}: ${(change.instances ?? []).join(', ')}`;
+  const fields = (change.fields ?? []).slice(0, 80);
+  $('rows').replaceChildren(...fields.map(row => {
+    const tr = document.createElement('tr');
+    for (const value of [row.field.join(' / '), fieldValue(row.before, row.field), fieldValue(row.after, row.field)]) {
+      const td = document.createElement('td');
+      td.textContent = value;
+      tr.append(td);
+    }
+    return tr;
+  }));
+  $('table-wrap').hidden = fields.length === 0;
+  $('issues').textContent = [['added','new'],['worsened','worse'],['existing','existing'],['resolved','fixed']].flatMap(([key,label]) => {
+    const items = change.issues?.[key] ?? [];
+    return items.length ? [`${strings[label]}: ${items.map(issue => `${issue.code} / ${issue.subject}`).join(', ')}`] : [];
+  }).join(' · ');
+  $('status').textContent = preview.can_apply ? strings.approve : strings.blocked;
+  draw(preview.preview_geometry);
+  updateButtons();
+}
+async function run(name, args, completed) {
+  if (waiting) return;
+  waiting = true;
+  $('status').textContent = strings.wait;
+  updateButtons();
+  try {
+    const reply = await request('tools/call', {name, arguments: args});
+    const result = reply.structuredContent;
+    if (result?.ok) completed(result.data);
+    else $('status').textContent = result?.error?.message ?? strings.unavailable;
+  } catch (error) {
+    $('status').textContent = error.message;
+  } finally {
+    waiting = false;
+    updateButtons();
+  }
+}
+$('apply').addEventListener('click', () => {
+  if (!preview?.can_apply || receipt) return;
+  run('commit', {proposal:preview.proposal, idempotency_key:operation}, data => {
+    receipt = data;
+    $('status').textContent = receipt.application === 'applied' ? strings.applied : strings.unknown;
+  });
+});
+$('undo').addEventListener('click', () => {
+  if (!receipt?.result || receipt.undone) return;
+  run('undo', {...receipt.result, operation}, () => {
+    receipt.undone = true;
+    $('status').textContent = strings.undone;
+  });
+});
+window.addEventListener('message', event => {
+  if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+  const message = event.data;
+  if (message.id === 1 && message.result?.protocolVersion && parentOrigin === null) {
+    parentOrigin = event.origin;
+    language(message.result.hostContext?.locale ?? navigator.language);
+    send({method:'ui/notifications/initialized'});
+    return;
+  }
+  if (parentOrigin === null || event.origin !== parentOrigin) return;
+  if (message.method === 'ui/notifications/tool-result') render(message.params);
+  else if (message.method === 'ui/resource-teardown') send({id:message.id,result:{}});
+  else if (pending.has(message.id)) {
+    const {resolve,reject,timer} = pending.get(message.id);
+    pending.delete(message.id);
+    clearTimeout(timer);
+    if (message.error) reject(new Error(message.error.message ?? strings.unavailable));
+    else resolve(message.result);
+  }
+});
+new ResizeObserver(() => {
+  if (parentOrigin !== null) send({method:'ui/notifications/size-changed',params:{height:document.documentElement.scrollHeight}});
+}).observe(document.body);
+language(navigator.language);
+send({id:1, method:'ui/initialize', params:{appInfo:{name:'FormaMill preview',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}});
+</script>
+</html>

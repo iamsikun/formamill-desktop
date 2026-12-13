@@ -1,0 +1,39 @@
+"""Verify first project open in a fresh FreeCAD process."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore
+
+root = Path(os.environ["FORMAMILL_ROOT"])
+out = Path(os.environ["FORMAMILL_GUI_REPORT"])
+out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(root))
+from formamill.freecad_host import verify_geometry
+
+
+def run():
+    target = root / "artifacts/native/synthetic/SYN_BATCH/project.FCStd"
+    started = time.time_ns()
+    doc = App.openDocument(str(target))
+    view = Gui.activeDocument().activeView()
+    view.viewAxonometric()
+    view.fitAll()
+    Gui.updateGui()
+    b = verify_geometry(doc)
+    assert len(b["parts"]) == 216
+    done = time.time_ns()
+    report = {"status": "PASS", "parts": len(b["parts"]), "first_project_in_process": True,
+              "open_to_view_and_bom_seconds": (done - started) / 1e9,
+              "launch_to_view_and_bom_seconds": (done - int(os.environ["FORMAMILL_STARTED_NS"])) / 1e9,
+              "revision": b["revision"]}
+    (out / "cold-open.json").write_text(json.dumps(report, indent=2)+"\n")
+    App.closeDocument(doc.Name)
+    QtCore.QTimer.singleShot(0, Gui.getMainWindow().close)
+
+
+QtCore.QTimer.singleShot(100, run)

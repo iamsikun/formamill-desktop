@@ -1,0 +1,83 @@
+"""Exercise the installed DXF command callbacks with a local 20 mm RoundRect2 sample."""
+import json
+import os
+from pathlib import Path
+import traceback
+from unittest.mock import patch
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+from formamill import workbench as wb
+from formamill.freecad_host import apply_project, read_project, verify_geometry
+
+folder = Path(os.environ["FORMAMILL_GUI_REPORT"])
+folder.mkdir(parents=True, exist_ok=True)
+sample = Path(os.environ["FORMAMILL_DXF_SAMPLE"])
+target = folder / "DXF 复核.zip"
+report = {"status": "FAIL", "messages": []}
+timer = QtCore.QTimer(Gui.getMainWindow())
+timer.setInterval(150)
+stage = 0
+
+
+def finish():
+    timer.stop()
+    (folder / "dxf.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    QtCore.QTimer.singleShot(0, Gui.getMainWindow().close)
+
+
+def tick():
+    global stage
+    try:
+        box = Qt.QApplication.activeModalWidget()
+        if isinstance(box, Qt.QMessageBox):
+            report["messages"].append(box.text())
+            if box.button(Qt.QMessageBox.Yes):
+                box.button(Qt.QMessageBox.Yes).click()
+            else:
+                box.accept()
+            if stage == 2 or box.icon() == Qt.QMessageBox.Warning:
+                stage = 3
+            return
+        if stage == 1 and App.ActiveDocument and App.ActiveDocument.getObject("FormaMillProject"):
+            stage = 2
+            doc = App.ActiveDocument
+            p = read_project(doc)
+            assert p["manufacturing_scope"] == []
+            p["manufacturing_scope"] = ["panel"]
+            apply_project(doc, p)
+            c = verify_geometry(doc)
+            assert len(c["operations"]) == 4 and len(c["parts"][0]["outline"]["cutouts"]) == 5
+            report["revision"] = c["revision"]
+            with patch.object(wb, "_file", return_value=target), patch.object(Qt.QMessageBox, "question",
+                                                                              return_value=Qt.QMessageBox.Yes):
+                Gui.runCommand("FormaMill_ExchangeDXF")
+        elif stage == 3:
+            assert target.is_file()
+            report["status"] = "PASS"
+            finish()
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish()
+
+
+def begin():
+    global stage
+    try:
+        Gui.activateWorkbench("FormaMillWorkbench")
+        stage = 1
+        timer.timeout.connect(tick)
+        timer.start()
+        with patch.object(wb, "_file", return_value=sample), patch.object(wb, "pick", side_effect=lambda t,m,c:c[2]), \
+                patch.object(Qt.QInputDialog, "getDouble", return_value=(20, True)):
+            Gui.runCommand("FormaMill_ImportDXF")
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish()
+
+
+QtCore.QTimer.singleShot(500, begin)
+QtCore.QTimer.singleShot(60000, finish)

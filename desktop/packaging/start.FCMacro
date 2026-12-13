@@ -1,0 +1,36 @@
+"""Open the FormaMill workbench and an editable starter project."""
+import os
+from pathlib import Path
+import runpy
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtGui, QtWidgets
+
+import formamill
+from formamill.fixtures import syn_box
+from formamill.freecad_host import new_document
+
+root = Path(formamill.__file__).resolve().parents[1]
+icon = QtGui.QIcon(str(root / "desktop" / "FormaMill" / "assets" / "formamill.png"))
+app = QtWidgets.QApplication.instance()
+app.setApplicationDisplayName("FormaMill")
+app.setApplicationVersion("0.1.0")
+app.setWindowIcon(icon)
+Gui.getMainWindow().setWindowIcon(icon)
+
+Gui.activateWorkbench("FormaMillWorkbench")
+from formamill.shell import current
+
+if os.environ.get("FORMAMILL_VERIFY_OFFLINE") == "1" or current() is None:
+    # Offline verification (and stock-FreeCAD development) keeps the editable starter project.
+    if App.ActiveDocument is None:
+        new_document(syn_box())
+        Gui.activeDocument().activeView().viewAxonometric()
+        Gui.activeDocument().activeView().fitAll()
+else:
+    current().apply()
+    current().show_home()
+
+if os.environ.get("FORMAMILL_VERIFY_OFFLINE") == "1":
+    runpy.run_path(str(root / "tools" / "offline_workflow.FCMacro"))

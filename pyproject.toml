@@ -1,0 +1,28 @@
+[project]
+name = "formamill"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "defusedxml>=0.7.1,<1",
+    "numpy>=2.2.6,<3",
+    "manifold3d==3.5.5",
+    "mitsuba==3.9.1",
+    "pillow>=11,<14",
+    "pyoidn==2.5.1.0; platform_machine == 'AMD64' or platform_machine == 'x86_64' or sys_platform == 'darwin'",
+    "openskp @ git+https://github.com/iamahsanmehmood/openskp@c98561147ea502c6d4d53a257fa4581d0c6cde1d#subdirectory=packages/python",
+    "ezdxf>=1.4,<2",
+    "reportlab>=4.4,<5",
+    "qrcode[pil]>=8.2,<9",
+]
+
+[project.optional-dependencies]
+mcp = [
+    "mcp==2.3.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "zxing-cpp>=3.1,<4", "imageio-ffmpeg>=0.6,<1"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

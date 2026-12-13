@@ -1,0 +1,7 @@
+{
+  "material": {"REF_WHITE_18": "1000", "REF_DRAWER_BOTTOM_6": "450", "REF_DRAWER_12": "800"},
+  "edging": {"REF_EDGE_1": "12", "REF_EDGE_2": "18"},
+  "machining": {"blind_hole": "10", "through_hole": "10", "straight_groove": "25"},
+  "service": {"labor": "100", "installation": "200", "transport": "75"},
+  "markup_percent": "5"
+}

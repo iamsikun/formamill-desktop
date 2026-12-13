@@ -1,0 +1,37 @@
+# FormaMill design tools v1
+
+The [architecture decision](adr/ADR-002-design-assistant.md) records the authority, validation and rollout choices. `formamill.agent_service.tool_catalog()` supplies the versioned wire schemas. Tool responses use `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"...","retryable":true}}`. MCP includes a text fallback; proposal drawings and small artifacts may include an image. Programmatic dimensions use integer micrometres; command inputs use explicit `mm`, `cm` or `in`.
+
+- Call `documents` and `summary` for the live document ID, semantic project ID, revision and sequence. Use `selection`, `object_details`, and `resolve` for target selection and relationships. Authorization binds a particular open instance and semantic project. Closing the document, even if reopened from the same file, invalidates its scope.
+- Send those four binding fields with `preview` and a typed command batch. The preview describes exact commands, changed fields, affected instances and boards, issue deltas, measurements and commit eligibility. A proposal expires after 15 minutes. It is a candidate snapshot independent of the FreeCAD undo history.
+- Confirm in the trusted Dock, then call `commit` with the proposal ID and a client-generated idempotency key. Confirmation is tied to the immutable proposal. For an external action such as Undo or export, the first call can return `APPROVAL_REQUIRED`. After the operator approves, retry the exact request. No tool accepts consent text or allows arbitrary paths or scripts.
+- A repeated commit for the same owner, proposal and key returns the persisted application receipt, even after Undo. Using that key with different parameters fails. Native geometry and binding are verified again at commit. If response delivery fails, call `operation_status` with the same key. If an intent exists without a durable result, the service can reconcile a matching marker and revision in the native document. Otherwise the status remains unknown; inspect the document before deciding whether to create a new proposal.
+- `application`, `autosave` and `native_save` distinguish in-memory transaction and disk outcomes. `retry_save` reattempts portable autosave for the current bound revision. `save` writes only a destination already assigned in the desktop. Undo uses FreeCAD native history and can guard against undoing a later edit by taking the original operation key.
+- `review`, `bill` and `quote` verify native geometry. `render` and `export_job` start background workers from a revision snapshot. Use `operation_status` to get their artifact IDs and `read_artifact` for chunks, size, SHA-256, revision and stale status. Workers may be canceled. The client receives bytes, not workstation paths.
+- The native service is single threaded. Bridge HTTP is authenticated on loopback and queues work to Qt. MCP initialization and disconnection never grant project access. Use the [local instructions](agent-clients.md) or [remote deployment instructions](agent-remote.md) for transport.
+
+For local development, install the optional locked SDK with `uv sync --frozen --extra mcp`. The built-in assistant uses the standard library for provider HTTP; the packaged MCP sidecar uses the bundled Python runtime and SDK. To adjust planning limits, set integer `steps`, `seconds`, `retries`, and `tokens` in `design-assistant/limits.json` within the FormaMill profile and restart the workbench.
+
+## Photographs of a revision
+
+Pass the four fields from `summary` and an optional `settings` object to `render`. Omitting settings selects a daylight overview, front elevation and detail at 1920 × 1080. For one vertical showroom image, use the following settings.
+
+```json
+{
+  "preset": "boutique",
+  "views": ["overview"],
+  "aspect": "4:5",
+  "quality": "standard",
+  "product_mask": true,
+  "finishes": [{"target": "fronts", "finish": "walnut", "roughness": 0.32}]
+}
+```
+
+1. Validate the target IDs against the active design. The [photography guide](rendering.md) lists supported presets, fields and ranges. The wire schema excludes paths, user textures, upload destinations and worker arguments.
+2. On `APPROVAL_REQUIRED`, let the user review the exact request in FormaMill. After approval, retry the identical request once using the same connection identity. A changed revision or different settings require a new review. Do not poll by launching more renders.
+3. Poll `operation_status` with the returned `operation` until ready, failed or canceled. Report stale results as previous revisions. The initiating client can `cancel` its own active task.
+4. Use `read_artifact` with the returned opaque `artifact` ID. A complete `*-preview.jpg` fits one 64 KiB read and has an inline MCP image. For a PNG, concatenate the decoded chunks until `next_offset` is null and verify the SHA-256. The optional `*-mask.png` covers the product including glass. If `*-foreground.png` is also present, use it for staging with props. White pixels must be preserved. These are grayscale coverage images, not an image editor's alpha-channel convention.
+
+The optional `aisle` view uses a level wide-angle camera between two facing runs of tall cabinets. It requires a clear passage and cannot be combined with a single-cabinet or part focus. The application's design-view orientation is a local-only setting.
+
+The desktop assistant can return `status: "render"` with zero design commands and an optional recipe. Styling never commits an edit. The operator can adjust the proposed settings locally before starting the worker. The desktop AI page can composite an imported empty room offline. Optional online generation requires a separate, explicit operator action in the desktop dialog. The displayed text and image options go to the OpenAI Images API with its own API credentials. MCP clients cannot start this billed request, supply a credential or specify a URL. The request carries no product images or project files.

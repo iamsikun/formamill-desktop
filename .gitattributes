@@ -1,1 +1,9 @@
-*.cmd -text
+* text=auto eol=lf
+*.cmd text eol=crlf
+/Install-FormaMill.cmd -text
+/SHA256SUMS.txt -text
+/LICENSE -text
+# Keep shell scripts executable across platforms and preserve the pinned fixture bytes.
+*.sh text eol=lf
+desktop/packaging/macos-* text eol=lf
+fixtures/synthetic/ai-suite.json text eol=lf

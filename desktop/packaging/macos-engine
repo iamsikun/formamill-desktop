@@ -1,0 +1,116 @@
+#!/bin/bash
+# Shared by the FormaMill launcher and MCP sidecar: find the pinned FreeCAD 1.1.4 engine (bundled inside the
+# released app), or for development builds without it, find or install one.
+# Sourced, not executed. Sets FORMAMILL_FREECAD_APP on success.
+
+FORMAMILL_ENGINE_NAME="FreeCAD_1.1.4"
+FORMAMILL_ENGINE_DMG="FreeCAD-1.1.4-macOS-arm64.dmg"
+FORMAMILL_ENGINE_SHA256="071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0"
+FORMAMILL_ENGINE_HOME="$HOME/Applications/FormaMill Engine"
+# Released apps carry the engine inside the bundle: FormaMill.app/Contents/Helpers/FreeCAD.app.
+FORMAMILL_BUNDLED_ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/Helpers/FreeCAD.app"
+
+formamill_engine_ok() {
+    [ -n "$1" ] && [ -x "$1/Contents/Resources/bin/freecad" ] && [ -x "$1/Contents/Resources/bin/python" ] &&
+        [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$1/Contents/Info.plist" 2>/dev/null)" = "$FORMAMILL_ENGINE_NAME" ]
+}
+
+# Print the first usable engine: explicit override, FormaMill's own copy, the usual folders, then Spotlight.
+formamill_find_engine() {
+    local candidate
+    for candidate in "${FORMAMILL_FREECAD_APP:-}" "$FORMAMILL_BUNDLED_ENGINE" "$FORMAMILL_ENGINE_HOME/FreeCAD.app" \
+        /Applications/FreeCAD.app "$HOME/Applications/FreeCAD.app" /Applications/FreeCAD_1.1.4.app; do
+        if formamill_engine_ok "$candidate"; then printf '%s\n' "$candidate"; return 0; fi
+    done
+    while IFS= read -r candidate; do
+        case "$candidate" in /Volumes/*|/private/var/*|*/AppTranslocation/*) continue ;; esac
+        if formamill_engine_ok "$candidate"; then printf '%s\n' "$candidate"; return 0; fi
+    done < <(/usr/bin/mdfind "kMDItemCFBundleIdentifier == 'org.freecad.FreeCAD'" 2>/dev/null)
+    return 1
+}
+
+# Look for the engine disk image shipped next to FormaMill.app, or in Downloads.
+formamill_find_dmg() {
+    local app_dir="$1" candidate
+    for candidate in "$app_dir/$FORMAMILL_ENGINE_DMG" "$HOME/Downloads/$FORMAMILL_ENGINE_DMG" \
+        "$HOME/Downloads"/FormaMill*/"$FORMAMILL_ENGINE_DMG" "$HOME/Desktop"/FormaMill*/"$FORMAMILL_ENGINE_DMG"; do
+        if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
+    done
+    return 1
+}
+
+formamill_alert() {
+    /usr/bin/osascript - "$1" "$2" <<'OSA' >/dev/null 2>&1 || true
+on run argv
+    display alert (item 1 of argv) message (item 2 of argv) as critical
+end run
+OSA
+}
+
+# Ask the user; prints the button they chose.
+formamill_ask_install() {
+    /usr/bin/osascript - "$1" <<'OSA' 2>/dev/null
+on run argv
+    set found to item 1 of argv
+    if found is "" then
+        set body to "FormaMill runs on the free FreeCAD 1.1.4 engine, which is not installed yet. Choose the " & ¬
+            "FreeCAD-1.1.4-macOS-arm64.dmg file that came with FormaMill and it will be installed for you."
+        set choice to button returned of (display dialog body with title "Set up FormaMill" ¬
+            buttons {"Quit", "Choose disk image…"} default button 2 cancel button 1 with icon note)
+    else
+        set body to "FormaMill runs on the free FreeCAD 1.1.4 engine, which is not installed yet. FormaMill " & ¬
+            "found it next to the app and can install it now (about 2.5 GB, takes a few minutes)."
+        set choice to button returned of (display dialog body with title "Set up FormaMill" ¬
+            buttons {"Quit", "Choose disk image…", "Install"} default button 3 cancel button 1 with icon note)
+    end if
+    if choice is "Choose disk image…" then
+        return POSIX path of (choose file with prompt "Choose FreeCAD-1.1.4-macOS-arm64.dmg" of type {"dmg"})
+    end if
+    return found
+end run
+OSA
+}
+
+# Verify the pinned disk image, copy FreeCAD.app into ~/Applications/FormaMill Engine, and detach.
+formamill_install_engine() {
+    local dmg="$1" mount digest status=0
+    digest="$(/usr/bin/shasum -a 256 "$dmg" | cut -d' ' -f1)"
+    if [ "$digest" != "$FORMAMILL_ENGINE_SHA256" ]; then
+        formamill_alert "This is not the FormaMill engine" \
+            "The selected disk image does not match FreeCAD 1.1.4 for Apple silicon. Nothing was installed."
+        return 1
+    fi
+    mount="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/formamill-engine.XXXXXX")"
+    if ! /usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$mount" "$dmg"; then
+        rmdir "$mount" 2>/dev/null
+        formamill_alert "The engine could not be opened" "macOS could not open the FreeCAD disk image."
+        return 1
+    fi
+    /usr/bin/osascript -e 'display notification "Installing the CAD engine. This takes a few minutes; FormaMill opens when it is done." with title "FormaMill"' \
+        >/dev/null 2>&1 || true
+    mkdir -p "$FORMAMILL_ENGINE_HOME"
+    rm -rf "$FORMAMILL_ENGINE_HOME/FreeCAD.app.partial"
+    /usr/bin/ditto "$mount/FreeCAD.app" "$FORMAMILL_ENGINE_HOME/FreeCAD.app.partial" || status=$?
+    /usr/bin/hdiutil detach -quiet "$mount" || /usr/bin/hdiutil detach -quiet -force "$mount" || true
+    rmdir "$mount" 2>/dev/null || true
+    if [ "$status" -ne 0 ] || ! formamill_engine_ok "$FORMAMILL_ENGINE_HOME/FreeCAD.app.partial"; then
+        rm -rf "$FORMAMILL_ENGINE_HOME/FreeCAD.app.partial"
+        formamill_alert "The engine could not be installed" "Copying FreeCAD did not finish. Check free disk space and try again."
+        return 1
+    fi
+    rm -rf "$FORMAMILL_ENGINE_HOME/FreeCAD.app"
+    mv "$FORMAMILL_ENGINE_HOME/FreeCAD.app.partial" "$FORMAMILL_ENGINE_HOME/FreeCAD.app"
+    /usr/bin/osascript -e 'display notification "The CAD engine is installed. Opening FormaMill." with title "FormaMill"' \
+        >/dev/null 2>&1 || true
+}
+
+# Resolve the engine for an interactive launch, offering to install it. Exits on failure.
+formamill_require_engine() {
+    local app_dir="$1" found dmg
+    if found="$(formamill_find_engine)"; then FORMAMILL_FREECAD_APP="$found"; return 0; fi
+    dmg="$(formamill_find_dmg "$app_dir" || true)"
+    dmg="$(formamill_ask_install "$dmg")" || exit 0      # Quit or Cancel
+    [ -n "$dmg" ] || exit 0
+    formamill_install_engine "$dmg" || exit 1
+    FORMAMILL_FREECAD_APP="$FORMAMILL_ENGINE_HOME/FreeCAD.app"
+}

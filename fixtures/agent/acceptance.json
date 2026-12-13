@@ -1,0 +1,22 @@
+{
+  "frozen": "2026-11-11",
+  "measurements": "um unless specified",
+  "cases": [
+    {"id":"A01","given":"one selected base cabinet with width 600000","request_en":"Make the selected cabinet 5 cm wider.","request_zh":"把选中的柜子加宽 5 厘米","expect":{"preview_width":650000,"before_commit":600000,"after_commit":650000,"after_undo":600000,"after_redo":650000,"native_transactions":1}},
+    {"id":"A02","given":"two instances share the 600000-wide definition","request_zh":"只改这个柜子，加宽 5 厘米","expect":{"selected_width":650000,"other_width":600000,"definitions_shared":false}},
+    {"id":"A03","given":"two neighbors at distinct negative X coordinates, same row","request_en":"Match the height of the cabinet on the left.","expect":"resolve nearest cabinet on the same row, or clarify and highlight if equally near"},
+    {"id":"A04","given":"a row with widths 600000, 700000 and 800000","request_en":"Keep the total width and make the last two equal.","expect":{"widths":[600000,750000,750000],"total":2100000}},
+    {"id":"A05","given":"a cabinet with two doors","request_zh":"把门改成两个抽屉","expect":{"doors":0,"drawers":2}},
+    {"id":"A06","given":"preview A01, edit and undo to the same hash, or close and reopen","expect":"old preview cannot commit"},
+    {"id":"A07","given":"native board modified directly","expect":"reject commit with geometry divergence"},
+    {"id":"A08","given":"retry the same key after response loss and Undo","expect":"original receipt; never apply a second time"},
+    {"id":"A09","given":"autosave fails after commit","expect":"memory application reported; retry saves without a second native transaction"},
+    {"id":"A10","given":"existing validation issue and a different new hard issue","expect":"reject new hard issue without hiding existing one"},
+    {"id":"A11","given":"two same-name projects and different client sessions","expect":"separate document instances; cross-session proposal or artifact access denied"},
+    {"id":"A12","given":"provider sends invalid JSON, unknown tool, cutoff, rate limit, cancellation or times out","expect":"recoverable state and no document mutation"},
+    {"id":"A13","given":"a photo without verifiable measurements","expect":"ask for dimensions; no numeric design change"},
+    {"id":"A14","given":"confirmed brief with width 600 mm, depth 400 mm and height 720 mm","expect":"compiled draft and revision-bound reference review; no production qualification"},
+    {"id":"A15","given":"native legacy file and paths with Chinese and spaces","expect":"same project, BOM and geometry after save/reopen"},
+    {"id":"A16","given":"fresh package and workbench reactivation","expect":"one Dock, no leaked observer or bridge, verify each platform separately"}
+  ]
+}

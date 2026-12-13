@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "formamill",
+  "version": "0.1.0",
+  "description": "Draft, review and edit the live project in the FormaMill desktop app.",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "FormaMill",
+        "shortDescription": "Design and review panel furniture.",
+        "longDescription": "Read the open FormaMill project, preview design edits, and apply the approved changes.",
+        "developerName": "FormaMill",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"]
+      }
+    }
+  }
+}

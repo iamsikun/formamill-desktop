@@ -1,0 +1,25 @@
+#!/bin/bash
+set -eu
+here="$(cd "$(dirname "$0")/../Resources" && pwd)"
+# shellcheck source=macos-engine
+. "$here/engine"
+formamill_require_engine "$(cd "$here/../../.." && pwd)"
+app="$FORMAMILL_FREECAD_APP"
+host="$app/Contents/Resources"
+pref="${FORMAMILL_PREFERENCES_DIR:-$HOME/Library/Application Support/FormaMill}"
+mkdir -p "$pref"
+export FORMAMILL_RUNTIME="$host"
+export FORMAMILL_WORKER="$here/worker"
+export PYTHONHOME="$host"
+export PYTHONPATH="$host/lib"
+brand="$here/root/desktop/FormaMill/assets"
+# macOS names the menu bar and Dock entry after the executable's file name, so run the engine via a
+# "FormaMill" link (the engine resolves its own install folder through the real path).
+link_dir="$pref/bin"
+mkdir -p "$link_dir"
+ln -sfn "$host/bin/freecad" "$link_dir/FormaMill"
+exec -a FormaMill "$link_dir/FormaMill" --user-cfg "$pref/user.cfg" --system-cfg "$pref/system.cfg" \
+  --set-config Application=FormaMill ExeName=FormaMill StartWorkbench=FormaMillWorkbench \
+  "AppIcon=$brand/formamill.png" "SplashScreen=$brand/splash.png" "AboutImage=$brand/splash.png" \
+  SplashTextColor=#b9c7bf SplashAlignment=Bottom\|Right \
+  -P "$here/root" -M "$here/root/desktop/FormaMill" "$here/root/desktop/packaging/start.FCMacro" "$@"

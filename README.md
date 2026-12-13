@@ -17,7 +17,7 @@
 
 ## 第一次安装
 
-1. [点击下载 Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd)（[备用下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1)）。请认准发布者 **iamsikun/formamill-desktop**。绿色 Code 按钮里的 ZIP 只有说明和脚本。
+1. [点击下载 Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd)（[备用下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1)）。请认准发布者 **iamsikun/formamill-desktop**。绿色 Code 按钮下载的是开发源码。普通用户只需上面的安装程序。
 2. 双击下载的文件。普通用户即可，建议留出 6 GB 空间。安装程序从本项目和 FreeCAD 官方 GitHub 下载约 551 MB，校验后解压。看到 `[3/3]` 请耐心等几分钟。脚本未签名，若系统或公司策略拦截，请交给管理员核对[脚本](Install-FormaMill.cmd)和[校验值](SHA256SUMS.txt)，不要关闭防护。
 3. 等 FormaMill 首页打开，点击首页的 **示例工程**（SYN_BOX），能看到柜体并旋转视图就完成了。试试另存到“文档”，关闭再打开。请先用示例练习，保留原始图纸。
 
@@ -92,4 +92,8 @@
 
 **连不上时**　连接被拒绝先查服务和端口。模型不存在就核对完整 ID。401/403 请检查密钥及权限，429 请检查额度或限速。只有模型列表并不能证明模型能完成提议，请用示例验证。
 
-本仓库发布 Windows 试用版和安装说明。程序包内含 FormaMill 的 Python 源码、MIT 许可和第三方声明（`root/THIRD_PARTY_NOTICES.md`）。FreeCAD 1.1.4 由用户从[上游发布页](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4)直接获取。
+## 开发与测试
+
+本仓库统一维护源码、测试、文档和 Windows 发布包。日常开发使用 main 分支，安装请选 [Releases](https://github.com/iamsikun/formamill-desktop/releases)。源码测试需要 Python 3.11–3.13、Git 和 uv。在仓库根目录运行 `uv run --frozen --extra mcp python -m pytest -q`。部分测试按平台或私有样本可用性跳过。请勿提交实际订单、客户图纸、密钥或审计资料。
+
+程序包内含 FormaMill 的 Python 源码、MIT 许可和第三方声明（`root/THIRD_PARTY_NOTICES.md`）。FreeCAD 1.1.4 由用户从[上游发布页](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4)直接获取。

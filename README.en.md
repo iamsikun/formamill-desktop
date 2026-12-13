@@ -17,7 +17,7 @@ Press **Win + R**, type `winver` and check the version. In **Settings → System
 
 ## Install and open your first project
 
-1. [Download Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd) or use the [release page](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1). Check the publisher is **iamsikun/formamill-desktop**. The green Code button downloads repository files only.
+1. [Download Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd) or use the [release page](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1). Check the publisher is **iamsikun/formamill-desktop**. The green Code button downloads development source. Use the installer above for normal use.
 2. Double-click the downloaded file as a regular user. Allow 6 GB of free space. Setup downloads about 551 MB from this release and FreeCAD’s official GitHub release, verifies both archives and extracts them. Step `[3/3]` can take several minutes. The script is unsigned. If blocked, ask IT to review the [script](Install-FormaMill.cmd) and [checksums](SHA256SUMS.txt). Keep system protections enabled.
 3. On the home screen, click **Sample project** (SYN_BOX). Rotate the cabinet, save a copy in Documents, close it and reopen it. Keep original drawings separate.
 
@@ -92,4 +92,8 @@ Ordinary web chat cannot open a local pairing file. If your client lacks local M
 
 **Connection problems** — For refused connections check the service and port. For unknown models verify the full ID. For 401/403 check key and permissions. For 429 check quotas and rate limits. A model list alone does not verify a proposal. Try the sample.
 
-This repository distributes Windows preview instructions and setup. The application ZIP includes FormaMill Python source, the MIT license and third-party notices in `root/THIRD_PARTY_NOTICES.md`. FreeCAD 1.1.4 comes directly from its [upstream release](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4).
+## Development and testing
+
+This repository maintains source, tests, documentation and Windows releases together. Develop on main and install from [Releases](https://github.com/iamsikun/formamill-desktop/releases). With Python 3.11–3.13, Git and uv, run `uv run --frozen --extra mcp python -m pytest -q` at the repository root. Some tests require a specific platform or private sample. Keep orders, customer drawings, keys and audit materials out of Git.
+
+The application ZIP includes FormaMill Python source, the MIT license and third-party notices in `root/THIRD_PARTY_NOTICES.md`. FreeCAD 1.1.4 comes directly from its [upstream release](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4).

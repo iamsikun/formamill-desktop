@@ -1,0 +1,110 @@
+"""Build a private desktop runtime from the locked wheels, never editing the development environment.
+
+Only the Windows x64 CPython 3.11 bundle has a tested subset. Leave the macOS wheels intact.
+Native binaries that ship are byte-for-byte unmodified. Preserve upstream notices and record the selection.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from hashlib import file_digest
+import importlib.metadata
+import json
+from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+VERSIONS = {"mitsuba": "3.9.1", "drjit": "1.5.0", "manifold3d": "3.5.5", "pyoidn": "2.5.1.0"}
+# Include defaults created internally by Mitsuba as well as the BSDFs, cameras and integrators we request.
+PLUGINS = frozenset("""
+    aov area bitmap box constant d65 dielectric diffuse disk gaussian hdrfilm independent
+    merge null orthographic path perspective principled rawconstant rectangle srgb thindielectric uniform
+""".split())
+# OIDN handles CPU arrays only. CUDA tracing and denoising both use Mitsuba/OptiX.
+OIDN = {"OpenImageDenoise.dll", "OpenImageDenoise_core.dll", "OpenImageDenoise_device_cpu.dll",
+        "tbb12.dll", "tbbbind.dll", "tbbbind_2_0.dll", "tbbbind_2_5.dll"}
+
+
+def keep(filename):
+    """Allowlist plugins for the pinned Windows x64 wheel layout. Other Python packages are untouched."""
+    p = PurePosixPath(filename)
+    if p.name.lower().startswith(("license", "notice", "copying", "copyright")):
+        return True
+    if p.parts[:2] == ("pyoidn", "oidn"):
+        return p.name in OIDN
+    if p.parts[:1] not in {("mitsuba",), ("drjit",)}:
+        return True
+    if p.parts[:2] == ("mitsuba", "plugins"):
+        return p.suffix == ".dll" and p.stem in PLUGINS
+    if p.parts[:2] == ("mitsuba", "data"):
+        return False  # no spectral reconstruction, measured conductor database or sun/sky model
+    if p.parent == PurePosixPath("mitsuba") and p.suffix == ".pyd":
+        return p.name.split(".")[0] in {"mitsuba_alias", "mitsuba_ext", "scalar_rgb", "cuda_ad_rgb"}
+    if len(p.parts) > 1 and p.parts[1] in {"include", "cmake", "pkgconfig", "mitsuba_stubs"}:
+        return False
+    return p.suffix not in {".lib", ".pyi", ".pdb"}
+
+
+def inventory(site):
+    for name in VERSIONS:
+        for file in sorted(site.glob(name + ".*")):
+            if file.is_file():
+                yield file.name, file
+        for file in sorted((site / name).rglob("*")):
+            if file.is_file() and "__pycache__" not in file.parts:
+                yield file.relative_to(site).as_posix(), file
+
+
+def stage_windows(source, target):
+    if target.exists() and any(target.iterdir()):
+        raise ValueError("Choose a new Windows stage so a previous wheel cannot shadow the renderer.")
+    versions = {d.name.lower(): d.version for d in importlib.metadata.distributions(path=[str(source)])}
+    if any(versions.get(n) != v for n, v in VERSIONS.items()):
+        raise ValueError("Revalidate the Windows native subset for the new locked versions.")
+    excluded = {name: file.stat().st_size for name, file in inventory(source) if not keep(name)}
+
+    def ignore(folder, names):
+        prefix = Path(folder).relative_to(source)
+        return [item for item in names if (prefix / item).as_posix() in excluded]
+
+    shutil.copytree(source, target, ignore=ignore, dirs_exist_ok=True)
+    for name, version in VERSIONS.items():
+        record = target / f"{name}-{version}.dist-info" / "RECORD"
+        with record.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.reader(stream))
+        with record.open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows(row for row in rows if row[0] not in excluded)
+    files = {}
+    for name, file in inventory(target):
+        with file.open("rb") as stream:
+            files[name] = {"sha256": file_digest(stream, "sha256").hexdigest(), "bytes": file.stat().st_size}
+    required = {"mitsuba/plugins/path.dll", "mitsuba/plugins/aov.dll", "mitsuba/plugins/merge.dll", "mitsuba/embree3.dll",
+                "mitsuba/mitsuba_alias.cp311-win_amd64.pyd", "mitsuba/mitsuba_ext.cp311-win_amd64.pyd",
+                "manifold3d.cp311-win_amd64.pyd",
+                "mitsuba/scalar_rgb.cp311-win_amd64.pyd", "mitsuba/cuda_ad_rgb.cp311-win_amd64.pyd",
+                "pyoidn/oidn/bin/OpenImageDenoise_device_cpu.dll"}
+    if required - files.keys():
+        raise ValueError(f"Missing native runtime files: {required - files.keys()}")
+    return {"versions": VERSIONS, "excluded_bytes": sum(excluded.values()), "excluded": sorted(excluded),
+            "runtime_bytes": sum(f["bytes"] for f in files.values()), "files": files}
+
+
+def install(requirements, stage):
+    with TemporaryDirectory(prefix="formamill-wheels-") as name:
+        source = Path(name)
+        subprocess.run(["uv", "pip", "install", "--target", str(source), "--python-version", "3.11",
+                        "--python-platform", "x86_64-pc-windows-msvc", "-r", str(requirements)], check=True)
+        result = stage_windows(source, stage / "site")
+    metadata = stage / "metadata"
+    metadata.mkdir(exist_ok=True)
+    (metadata / "renderer-runtime.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(f"Windows renderer libraries: {result['runtime_bytes']:,} bytes, {result['excluded_bytes']:,} omitted.")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("requirements", type=Path)
+    cli.add_argument("stage", type=Path)
+    args = cli.parse_args()
+    install(args.requirements, args.stage)

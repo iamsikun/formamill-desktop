@@ -1,0 +1,82 @@
+"""Measure the native workbench with the 24-cabinet, 216-board fixture."""
+import json
+import os
+from pathlib import Path
+import statistics
+import sys
+import time
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore
+
+root = Path(os.environ["FORMAMILL_ROOT"])
+out = Path(os.environ["FORMAMILL_GUI_REPORT"])
+out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(root))
+from formamill.domain import um
+from formamill.fixtures import batch
+from formamill.freecad_host import apply_project, new_document, verify_geometry
+
+p = batch()
+durations = []
+target = out / "SYN_BATCH.FCStd"
+test_seconds = int(os.environ.get("FORMAMILL_ENDURANCE_SECONDS", "1800"))
+doc = new_document(p)
+Gui.activeDocument().activeView().viewAxonometric()
+Gui.activeDocument().activeView().fitAll()
+doc.saveAs(str(target))
+App.closeDocument(doc.Name)
+cold = time.perf_counter()
+doc = App.openDocument(str(target))
+Gui.activeDocument().activeView().fitAll()
+Gui.updateGui()
+assert len(verify_geometry(doc)["parts"]) == 216
+cold = time.perf_counter() - cold
+started = time.perf_counter()
+timer = QtCore.QTimer(Gui.getMainWindow())
+timer.setSingleShot(True)
+
+
+def complete(error=None):
+    timer.stop()
+    report = {"status": "PASS" if not error else "FAIL", "error": error, "parts": 216, "cabinets": 24,
+              "edits": len(durations), "seconds": time.perf_counter() - started, "cold_reopen_s": cold,
+              "samples_s": durations, "first_20_p95_s": statistics.quantiles(durations[:20], n=20, method="inclusive")[18]
+              if len(durations) >= 20 else None}
+    if not error:
+        doc.save()
+        rev = verify_geometry(doc)["revision"]
+        App.closeDocument(doc.Name)
+        recovered = App.openDocument(str(target))
+        assert verify_geometry(recovered)["revision"] == rev
+        report["saved_reopened_revision"] = rev
+        App.closeDocument(recovered.Name)
+    (out / "endurance.json").write_text(json.dumps(report, indent=2)+"\n")
+    QtCore.QTimer.singleShot(0, Gui.getMainWindow().close)
+
+
+def tick():
+    try:
+        i = len(durations)
+        iid = f"bay-{i % 24 + 1:02}"
+        p["definitions"][iid]["width"] = um(590 if (i // 24) % 2 == 0 else 600)
+        before = time.perf_counter()
+        apply_project(doc, p, "Endurance parameter edit")
+        assert len(verify_geometry(doc)["parts"]) == 216
+        Gui.updateGui()
+        durations.append(time.perf_counter() - before)
+        if i % 20 == 0:
+            doc.save()
+            (out / "progress.json").write_text(json.dumps({"edits": i+1, "seconds": time.perf_counter()-started}))
+        if time.perf_counter() - started >= test_seconds:
+            complete()
+        else:
+            timer.start(3000)
+    except Exception:
+        import traceback
+        complete(traceback.format_exc())
+
+
+timer.timeout.connect(tick)
+timer.start(3000)

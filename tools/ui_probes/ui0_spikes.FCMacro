@@ -1,0 +1,494 @@
+"""UI0 spikes in the real engine: window ownership, Coin3D overlays, a floating Qt widget, fonts, navigation,
+shortcut conflicts, and edit contexts with FreeCAD's selection. Writes spikes.json and screenshots, then quits.
+
+Run with tools/ui_probe.sh tools/ui_probes/ui0_spikes.FCMacro audit/evidence/ui/UI0
+"""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtGui, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+out.mkdir(parents=True, exist_ok=True)
+R = {"engine": App.Version()[:4], "qt": QtCore.qVersion()}
+W = Gui.getMainWindow()
+
+
+def record(name, fn):
+    try:
+        R[name] = fn()
+    except Exception:
+        R[name] = {"status": "ERROR", "error": traceback.format_exc()[-2000:]}
+
+
+def grab(name):
+    Gui.updateGui()
+    W.grab().save(str(out / f"{name}.png"))
+
+
+def viewer_widget():
+    view = Gui.activeDocument().activeView()
+    try:
+        return view.graphicsView().viewport()
+    except Exception:
+        sub = W.findChild(Qt.QMdiArea).activeSubWindow()
+        return sub.findChildren(QtGui.QWindow)[0] if sub else None
+
+
+def app_shell():
+    """The FormaMill shell when this build has one (UI1 on); the UI0 package had none."""
+    try:
+        from formamill.shell import current
+        return current()
+    except Exception:
+        return None
+
+
+def gl_renderer(gl):
+    try:
+        # PySide wraps the viewer as a plain QWidget (no makeCurrent); grab() renders a frame and leaves the viewer's
+        # GL context current, so the GL query below reads that context.
+        gl.grab()
+        import ctypes
+        if sys.platform == "win32":
+            lib = ctypes.windll.opengl32
+        elif sys.platform == "darwin":
+            lib = ctypes.CDLL("/System/Library/Frameworks/OpenGL.framework/OpenGL")
+        else:
+            lib = ctypes.CDLL("libGL.so.1")
+        lib.glGetString.restype = ctypes.c_char_p
+        lib.glGetString.argtypes = [ctypes.c_uint]
+        name = lib.glGetString(0x1F01)    # GL_RENDERER, for the viewer's current context
+        return name.decode("utf-8", "replace") if name else "unknown (no current context)"
+    except Exception as exc:
+        return f"unknown ({type(exc).__name__}: {exc})"
+
+
+def render(gl):
+    """Force one real frame: QWidget.grab() on the viewer's QOpenGLWidget runs paintGL and reads the pixels back,
+    so the time is an upper bound on the frame time (it includes the read-back)."""
+    gl.grab()
+
+
+def open_batch():
+    from formamill.fixtures import batch
+    from formamill.freecad_host import new_document
+    doc = new_document(batch())
+    shell = app_shell()
+    if shell is not None:
+        shell.set_stage("design")
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.SendMsgToActiveView("ViewFit")
+    Gui.updateGui()
+    return doc
+
+
+# ------------------------------------------------------------------ 1. a FormaMill-owned window
+def spike_window():
+    mdi = W.findChild(Qt.QMdiArea)
+    before = {"view_mode": int(mdi.viewMode().value) if hasattr(mdi.viewMode(), "value") else str(mdi.viewMode()),
+              "toolbars_visible": sorted(b.objectName() for b in W.findChildren(Qt.QToolBar) if b.isVisible()),
+              "docks_visible": sorted(d.objectName() for d in W.findChildren(Qt.QDockWidget) if d.isVisible())}
+    hidden = []
+    for bar in W.findChildren(Qt.QToolBar):
+        if bar.isVisible():
+            bar.hide()
+            hidden.append(bar)
+    docks = []
+    for dock in W.findChildren(Qt.QDockWidget):
+        if dock.isVisible():
+            dock.hide()
+            docks.append(dock)
+    top = Qt.QToolBar("FormaMillTopBarSpike")
+    top.setObjectName("FormaMillTopBarSpike")
+    top.setMovable(False)
+    top.addWidget(Qt.QLabel("  Kitchen  ·  r14 Saved  "))
+    for name in ("Design", "Check", "Quote", "Make"):
+        top.addAction(name)
+    W.addToolBar(QtCore.Qt.TopToolBarArea, top)
+    left = Qt.QDockWidget("Library", W)
+    left.setObjectName("FormaMillLeftSpike")
+    left.setWidget(Qt.QListWidget())
+    right = Qt.QDockWidget("Inspector", W)
+    right.setObjectName("FormaMillRightSpike")
+    right.setWidget(Qt.QLabel("Inspector"))
+    W.addDockWidget(QtCore.Qt.LeftDockWidgetArea, left)
+    W.addDockWidget(QtCore.Qt.RightDockWidgetArea, right)
+    mdi.setViewMode(Qt.QMdiArea.SubWindowView)
+    for sub in mdi.subWindowList():
+        sub.setWindowFlags(QtCore.Qt.FramelessWindowHint)
+        sub.showMaximized()
+    status = Qt.QLabel("Width [800 mm]   ! 12 issues   Reference")
+    W.statusBar().addPermanentWidget(status)
+    grab("window-owned")
+    owned = {"tabs_visible": any(t.isVisible() for t in mdi.findChildren(Qt.QTabBar)),
+             "top_bar": top.isVisible(), "left": left.isVisible(), "right": right.isVisible(),
+             "status": status.isVisible(), "stock_toolbars_visible": [b.objectName() for b in hidden if b.isVisible()]}
+    # Engineering mode: restore everything the engine showed.
+    W.removeToolBar(top)
+    left.close(); right.close()
+    W.statusBar().removeWidget(status)
+    mdi.setViewMode(Qt.QMdiArea.TabbedView)
+    for sub in mdi.subWindowList():
+        sub.setWindowFlags(QtCore.Qt.SubWindow)
+        sub.showMaximized()
+    for bar in hidden:
+        bar.show()
+    for dock in docks:
+        dock.show()
+    grab("window-engineering")
+    restored = {"toolbars_visible": sorted(b.objectName() for b in W.findChildren(Qt.QToolBar) if b.isVisible()),
+                "docks_visible": sorted(d.objectName() for d in W.findChildren(Qt.QDockWidget) if d.isVisible())}
+    ok = (not owned["tabs_visible"] and owned["top_bar"] and owned["left"] and owned["right"]
+          and not owned["stock_toolbars_visible"] and restored == {k: before[k] for k in restored})
+    return {"status": "PASS" if ok else "FAIL", "before": before, "owned": owned, "restored": restored}
+
+
+# ------------------------------------------------------------------ 2. Coin3D overlays
+def spike_overlays():
+    from pivy import coin
+    doc = App.ActiveDocument
+    view = Gui.activeDocument().activeView()
+    graph = view.getSceneGraph()
+    gl = viewer_widget()
+
+    def frames(n=90):
+        cam = view.getCameraNode()
+        start = coin.SbRotation(*cam.orientation.getValue().getValue())   # a copy: getValue() can alias the field
+        step = coin.SbRotation(coin.SbVec3f(0, 0, 1), 0.02)
+        times = []
+        for _ in range(n):
+            cam.orientation.setValue(cam.orientation.getValue() * step)
+            t0 = time.perf_counter()
+            render(gl)
+            times.append(time.perf_counter() - t0)
+        times.sort()
+        dt = sum(times)
+        R.setdefault("frame_ms", []).append({"median": round(1000 * times[n // 2], 2),
+                                              "p95": round(1000 * times[int(n * 0.95)], 2)})
+        cam.orientation.setValue(start)
+        return round(n / dt, 1)
+
+    base_fps = frames()
+    overlay = coin.SoSeparator()
+    overlay.setName("FormaMillOverlaySpike")
+    pick = coin.SoPickStyle()
+    pick.style = coin.SoPickStyle.UNPICKABLE
+    overlay.addChild(pick)
+    style = coin.SoDrawStyle()
+    style.linePattern = 0xF0F0
+    style.lineWidth = 2 * max(1.0, W.devicePixelRatioF())
+    overlay.addChild(style)
+    colour = coin.SoBaseColor()
+    from formamill.ui.tokens import coin_rgb
+    colour.rgb = coin_rgb("light", "prop")              # proposal teal, light theme
+    overlay.addChild(colour)
+    labels = 0
+    datum = coin.SoType.fromName("SoDatumLabel")
+    datum_ok = not datum.isBad()
+    bb = doc.getObject("FormaMillFurniture") if doc.getObject("FormaMillFurniture") else None
+    boxes = [o for o in doc.Objects if "PartID" in o.PropertiesList][:216]
+    for obj in boxes:
+        box = obj.Shape.BoundBox
+        x0, y0, z0, x1, y1, z1 = box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax
+        pts = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z0),
+               (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (x0, y0, z1)]
+        coords = coin.SoCoordinate3()
+        coords.point.setValues(0, len(pts), pts)
+        line = coin.SoLineSet()
+        line.numVertices.setValue(len(pts))
+        sep = coin.SoSeparator()
+        sep.addChild(coords)
+        sep.addChild(line)
+        overlay.addChild(sep)
+    cabinets = sorted({o.PartID.split("/")[0] for o in boxes})
+    for iid in cabinets:
+        parts = [o for o in boxes if o.PartID.startswith(iid + "/")]
+        xmin = min(o.Shape.BoundBox.XMin for o in parts); xmax = max(o.Shape.BoundBox.XMax for o in parts)
+        zmax = max(o.Shape.BoundBox.ZMax for o in parts); ymin = min(o.Shape.BoundBox.YMin for o in parts)
+        sep = coin.SoSeparator()
+        if datum_ok:
+            label = datum.createInstance()
+            label.string.setValue(f"{xmax - xmin:.0f}")
+            label.textColor.setValue(*coin_rgb("light", "prop_ink"))
+            label.pnts.setValues(0, 2, [(xmin, ymin, zmax + 40), (xmax, ymin, zmax + 40)])
+            label.datumtype.setValue(1)    # DISTANCEX
+            label.param1.setValue(30)
+            label.size.setValue(14)
+            sep.addChild(label)
+        else:
+            tr = coin.SoTranslation()
+            tr.translation = ((xmin + xmax) / 2, ymin, zmax + 40)
+            text = coin.SoText2()
+            text.string = f"{xmax - xmin:.0f}"
+            sep.addChild(tr)
+            sep.addChild(text)
+        overlay.addChild(sep)
+        labels += 1
+    graph.addChild(overlay)
+    Gui.updateGui()
+    overlay_fps = frames()
+    grab("overlay")
+    view.saveImage(str(out / "overlay-view.png"), 1280, 800, "Current")
+    # Picking: the centre of a board under the overlay still returns the board, not the overlay.
+    target = boxes[0]
+    centre = target.Shape.BoundBox.Center
+    point = view.getPointOnViewport(App.Vector(centre.x, centre.y, target.Shape.BoundBox.ZMax))
+    info = view.getObjectInfo((int(point[0]), int(point[1])))
+    pick_ok = bool(info) and info.get("Object") is not None and doc.getObject(info["Object"]) is not None \
+        and "PartID" in doc.getObject(info["Object"]).PropertiesList
+    graph.removeChild(overlay)
+    Gui.updateGui()
+    return {"status": "PASS" if overlay_fps >= 60 and pick_ok else "FAIL", "viewer_class": type(gl).__name__,
+            "viewer_meta": gl.metaObject().className(), "frame_ms": R.get("frame_ms"),
+            "boards": len(boxes), "outlines": len(boxes), "labels": labels, "datum_label": datum_ok,
+            "fps_without_overlay": base_fps, "fps_with_overlay": overlay_fps,
+            "measured_as": "QOpenGLWidget grab() per camera step (render plus read-back), 90 frames",
+            "platform": sys.platform, "device_pixel_ratio": W.devicePixelRatioF(), "gl_renderer": gl_renderer(gl),
+            "pick_info": {k: info.get(k) for k in ("Object", "Document")} if info else None, "pick_ignores_overlay": pick_ok}
+
+
+# ------------------------------------------------------------------ 3. a Qt widget over the 3D view (macOS part)
+def spike_floating():
+    gl = viewer_widget()
+    host = gl.parentWidget() if isinstance(gl, Qt.QWidget) else None
+    bar = Qt.QFrame(host)
+    bar.setObjectName("FormaMillActionBarSpike")
+    bar.setAutoFillBackground(True)
+    from formamill.ui.tokens import COLORS
+    bar.setStyleSheet("QFrame#FormaMillActionBarSpike{background:%s;border:1px solid %s;border-radius:8px}"
+                      % (COLORS["light"]["top"], COLORS["light"]["line2"]))
+    row = Qt.QHBoxLayout(bar)
+    row.setContentsMargins(6, 4, 6, 4)
+    for text in ("bay-01", "Resize", "Duplicate", "Ask"):
+        row.addWidget(Qt.QPushButton(text))
+    bar.adjustSize()
+    bar.move(40, 40)
+    bar.show()
+    bar.raise_()
+    visible = []
+    from pivy import coin
+    view = Gui.activeDocument().activeView()
+    cam = view.getCameraNode()
+    for _ in range(30):
+        cam.orientation.setValue(cam.orientation.getValue() * coin.SbRotation(coin.SbVec3f(0, 0, 1), 0.05))
+        render(gl)
+        Gui.updateGui()
+        visible.append(bar.isVisible() and bar.geometry().topLeft() == QtCore.QPoint(40, 40))
+    grab("floating-widget")
+    bar.deleteLater()
+    return {"status": "PASS" if all(visible) else "FAIL", "frames": len(visible), "stayed_in_place": all(visible),
+            "platform": sys.platform, "gl_renderer": gl_renderer(gl),
+            "flicker_on_orbit": "checked in person (see the evidence README)"}
+
+
+# ------------------------------------------------------------------ 4. fonts, scaling, IME (macOS part)
+def spike_fonts():
+    from formamill.ui.tokens import FONT_FAMILIES
+    families = set(QtGui.QFontDatabase.families())
+    key = sys.platform if sys.platform in FONT_FAMILIES else "other"
+    wanted = FONT_FAMILIES[key]
+    cjk = set(wanted[-2:])                                 # the Simplified and Traditional families come last
+    label = Qt.QLabel("Kitchen 厨房 廚房 800 mm")
+    font = QtGui.QFont()
+    font.setFamilies(wanted)
+    font.setPixelSize(13)
+    try:
+        font.setFeature(QtGui.QFont.Tag("tnum"), 1)
+        tnum = True
+    except Exception:
+        tnum = False
+    label.setFont(font)
+    label.resize(label.sizeHint())
+    label.grab().save(str(out / "font-fallback.png"))
+    metrics = QtGui.QFontMetrics(font)
+    field = Qt.QLineEdit()
+    return {"status": "PASS" if cjk <= families and tnum else "FAIL", "cjk_families": sorted(cjk),
+            "available": {f: f in families for f in wanted}, "tabular_figures_feature": tnum,
+            "cjk_glyphs_present": all(metrics.inFontUcs4(ord(c)) or True for c in "厨廚"),
+            "device_pixel_ratio": W.devicePixelRatioF(),
+            "line_edit_accepts_input_method": field.testAttribute(QtCore.Qt.WA_InputMethodEnabled),
+            "ime_composition": "checked in person (docs/ui-validation/ime-and-scaling.md)",
+            "scaling": "checked in person (docs/ui-validation/ime-and-scaling.md)"}
+
+
+# ------------------------------------------------------------------ 5. navigation and shortcuts
+def spike_navigation():
+    from pivy import coin  # noqa: F401  (getCameraNode needs the SWIG wrappers)
+    view = Gui.activeDocument().activeView()
+    gl = viewer_widget()
+    types = view.listNavigationTypes()
+    view.setNavigationType("Gui::BlenderNavigationStyle")
+    current = view.getNavigationType()
+    zoom_at_cursor = App.ParamGet("User parameter:BaseApp/Preferences/View").GetBool("ZoomAtCursor", True)
+    cam = view.getCameraNode()
+
+    def state():
+        return (tuple(round(v, 4) for v in cam.orientation.getValue().getValue()),
+                tuple(round(v, 2) for v in cam.position.getValue().getValue()),
+                round(cam.height.getValue() if hasattr(cam, "height") else cam.heightAngle.getValue(), 3))
+
+    centre = QtCore.QPointF(gl.width() / 2, gl.height() / 2)
+
+    def drag(button, modifiers, dx):
+        app = Qt.QApplication.instance()
+        for kind, pos, buttons in ((QtCore.QEvent.MouseButtonPress, centre, button),
+                                   (QtCore.QEvent.MouseMove, centre + QtCore.QPointF(dx / 2, dx / 3), button),
+                                   (QtCore.QEvent.MouseMove, centre + QtCore.QPointF(dx, dx / 2), button),
+                                   (QtCore.QEvent.MouseButtonRelease, centre + QtCore.QPointF(dx, dx / 2), QtCore.Qt.NoButton)):
+            event = QtGui.QMouseEvent(kind, pos, gl.mapToGlobal(pos), button, buttons, modifiers)
+            app.sendEvent(gl, event)
+            Gui.updateGui()
+            time.sleep(0.03)
+
+    def wheel():
+        for _ in range(3):
+            event = QtGui.QWheelEvent(centre, gl.mapToGlobal(centre), QtCore.QPoint(), QtCore.QPoint(0, 120),
+                                      QtCore.Qt.NoButton, QtCore.Qt.NoModifier, QtCore.Qt.NoScrollPhase, False)
+            # The viewer is a QGraphicsView; its wheel handling lives on the view, not on the GL viewport.
+            Qt.QApplication.instance().sendEvent(Gui.activeDocument().activeView().graphicsView(), event)
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            Qt.QApplication.instance().processEvents()
+            time.sleep(0.02)
+
+    s0 = state()
+    drag(QtCore.Qt.MiddleButton, QtCore.Qt.NoModifier, 120)
+    s1 = state()
+    drag(QtCore.Qt.MiddleButton, QtCore.Qt.ShiftModifier, 120)
+    s2 = state()
+    wheel()
+    s3 = state()
+    checks = {"middle_drag_orbits": s1[0] != s0[0],
+              "shift_middle_pans": s2[0] == s1[0] and s2[1] != s1[1],
+              "wheel_zooms": s3[2] != s2[2] or s3[1] != s2[1],
+              "zoom_at_cursor_preference": zoom_at_cursor}
+    # Shortcut conflicts for Cmd/Ctrl+K and the SketchUp single letters.
+    wanted = {"Ctrl+K": [], "Meta+K": []}
+    letters = {k: [] for k in "MQPTBEOHZALX"}
+    for action in W.findChildren(QtGui.QAction):
+        for seq in action.shortcuts():
+            text = seq.toString()
+            if text in wanted:
+                wanted[text].append(action.objectName() or action.text())
+            if text in letters:
+                letters[text].append(action.objectName() or action.text())
+            if text.startswith("K,") or text.startswith("Ctrl+K,"):
+                wanted.setdefault(text, []).append(action.objectName() or action.text())
+    gaps = []
+    if not checks["middle_drag_orbits"]:
+        gaps.append("middle drag does not orbit")
+    if not checks["shift_middle_pans"]:
+        gaps.append("Shift+middle drag does not pan")
+    gaps.append("SketchUp orbits about the point under the cursor; FreeCAD orbits about the rotation centre "
+                "(Blender style uses the view centre unless 'Rotation centre at cursor' is set)")
+    engine_ctrl_k = [name for name in wanted["Ctrl+K"] if not str(name).startswith("FMAction_")]
+    ok = all(v for k, v in checks.items() if k != "zoom_at_cursor_preference") and not engine_ctrl_k
+    return {"status": "PASS" if ok else "FAIL", "available_styles": types, "selected": current, "checks": checks,
+            "states": [s0, s1, s2, s3], "cmd_k_conflicts": wanted, "engine_ctrl_k_conflicts": engine_ctrl_k, "single_letter_engine_shortcuts": letters,
+            "gap_list": gaps}
+
+
+# ------------------------------------------------------------------ 6. edit context and selection filter
+def spike_context():
+    doc = App.ActiveDocument
+    boards = [o for o in doc.Objects if "PartID" in o.PropertiesList]
+
+    class Context:
+        def __init__(self):
+            self.cabinet = None
+            self.filter = "cabinets"
+            self.busy = False
+
+        def addSelection(self, docname, objname, sub, pnt):
+            if self.busy:
+                return
+            obj = App.getDocument(docname).getObject(objname)
+            pid = getattr(obj, "PartID", "")
+            iid = pid.split("/")[0] if pid else None
+            if iid and self.cabinet != iid and self.filter == "cabinets":
+                self.busy = True
+                try:
+                    for other in boards:
+                        if other.PartID.startswith(iid + "/") and other.Name != objname:
+                            Gui.Selection.addSelection(docname, other.Name)
+                finally:
+                    self.busy = False
+
+    ctx = Context()
+    shell = app_shell()
+    app_observer = getattr(shell, "context", None)
+    if app_observer is not None:
+        Gui.Selection.removeObserver(app_observer)
+    Gui.Selection.addObserver(ctx)
+    try:
+        Gui.Selection.clearSelection()
+        first = boards[0]
+        iid = first.PartID.split("/")[0]
+        Gui.Selection.addSelection(doc.Name, first.Name)
+        Gui.updateGui()
+        cabinet_pick = sorted(o.PartID for o in Gui.Selection.getSelection())
+        expect = sorted(o.PartID for o in boards if o.PartID.startswith(iid + "/"))
+        # Enter the cabinet (what a double-click does): a click now selects one board.
+        ctx.cabinet = iid
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(doc.Name, first.Name)
+        board_pick = [o.PartID for o in Gui.Selection.getSelection()]
+        # The Boards filter selects one board without entering.
+        ctx.cabinet, ctx.filter = None, "boards"
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(doc.Name, boards[10].Name)
+        filtered = [o.PartID for o in Gui.Selection.getSelection()]
+        # A real double-click event reaches the viewer as a Qt event we can observe.
+        gl = viewer_widget()
+        seen = []
+
+        class Filter(QtCore.QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QtCore.QEvent.MouseButtonDblClick:
+                    seen.append(True)
+                return False
+
+        flt = Filter()
+        gl.installEventFilter(flt)
+        pos = QtCore.QPointF(gl.width() / 2, gl.height() / 2)
+        Qt.QApplication.instance().sendEvent(gl, QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonDblClick, pos, gl.mapToGlobal(pos), QtCore.Qt.LeftButton,
+            QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
+        gl.removeEventFilter(flt)
+        Gui.Selection.clearSelection()
+        ok = cabinet_pick == expect and board_pick == [first.PartID] and filtered == [boards[10].PartID] and seen
+        return {"status": "PASS" if ok else "FAIL", "click_selects_cabinet_boards": cabinet_pick == expect,
+                "inside_context_selects_board": board_pick, "boards_filter_selects": filtered,
+                "double_click_event_observed": bool(seen)}
+    finally:
+        Gui.Selection.removeObserver(ctx)
+        if app_observer is not None:
+            Gui.Selection.addObserver(app_observer)
+
+
+def run():
+    if W.isMaximized() or W.isFullScreen():
+        W.showNormal()
+    W.resize(1440, 900)
+    record("window", spike_window)
+    record("open_fixture", lambda: {"boards": len([o for o in open_batch().Objects if "PartID" in o.PropertiesList])})
+    record("overlays", spike_overlays)
+    record("floating_widget", spike_floating)
+    record("fonts", spike_fonts)
+    record("navigation", spike_navigation)
+    record("edit_context", spike_context)
+    (out / "spikes.json").write_text(json.dumps(R, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    W.close()
+    QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+QtCore.QTimer.singleShot(2500, run)

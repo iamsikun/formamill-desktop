@@ -1,0 +1,61 @@
+"""An interactive session for the checks a probe cannot drive (IME composition, monitor scaling): opens SYN_F01 in
+the FormaMill window with the probe's isolated preferences and stays open until the person closes the window.
+F9 saves a screenshot into the probe's evidence folder (⌘⇧S / Ctrl+Shift+S is Save As).
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_interactive.FCMacro audit/evidence/ui/ime-macos --timeout 7200
+"""
+import os
+from pathlib import Path
+
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtGui, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+out.mkdir(parents=True, exist_ok=True)
+
+
+def start():
+    from formamill import fixtures
+    from formamill.freecad_host import new_document
+    from formamill.shell import current
+    from formamill.ui.views.capture import screenshot
+    new_document(fixtures.syn_f01())
+    shell = current()
+    shell.set_stage("design")
+    count = {"n": 0}
+
+    def shoot():
+        count["n"] += 1
+        screenshot(Gui.getMainWindow()).save(str(out / f"interactive-{count['n']:02d}.png"))
+        # The palette is a separate popup window, so the main window's grab leaves it out; save it next to it.
+        popup = Qt.QApplication.activePopupWidget()
+        if popup is not None:
+            popup.grab().save(str(out / f"interactive-{count['n']:02d}-popup.png"))
+        # The IME candidate window belongs to the system, not to Qt: only a grab of the screen area shows it.
+        w = Gui.getMainWindow()
+        screen = w.screen()
+        g = w.frameGeometry().translated(-screen.geometry().topLeft())
+        screen.grabWindow(0, g.x(), g.y(), g.width(), g.height()).save(
+            str(out / f"interactive-{count['n']:02d}-screen.png"))
+
+    # F9 saves a screenshot of the window (with the 3D view composited) for the results sheet. Not ⌘⇧S /
+    # Ctrl+Shift+S: that is Save As, and two shortcuts on one key make Qt fire neither. Caught by an application event
+    # filter rather than a QShortcut: Qt ignores shortcuts outside an open popup (the palette), even application-wide
+    # ones, and the palette is where the IME composition screenshot is taken.
+    class F9(QtCore.QObject):
+        last = None
+
+        def eventFilter(self, obj, event):
+            if event.type() == QtCore.QEvent.KeyPress and event.key() == QtCore.Qt.Key_F9:
+                if not event.isAutoRepeat() and event.timestamp() != self.last:   # one shot per key press
+                    self.last = event.timestamp()
+                    shoot()
+                return True
+            return False
+
+    f9 = F9(Gui.getMainWindow())
+    Qt.QApplication.instance().installEventFilter(f9)
+    Gui.getMainWindow()._fm_interactive_f9 = f9
+
+
+QtCore.QTimer.singleShot(2000, start)

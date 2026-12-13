@@ -1,0 +1,279 @@
+"""Run the assistant against a synthetic, live FreeCAD document."""
+import json
+import os
+from pathlib import Path
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+from formamill.assistant_dock import AssistantDock, _value
+from formamill.domain import project
+from formamill.fixtures import syn_box
+from formamill.freecad_host import new_document, read_project, verify_geometry
+
+folder = Path(os.environ["FORMAMILL_AGENT_EVIDENCE"])
+folder.mkdir(parents=True, exist_ok=True)
+codex_phase = os.environ.get("FORMAMILL_AGENT_WAIT_FOR_CODEX") == "1"
+events = []
+dock = doc = None
+
+
+def write(name, value):
+    path = folder / name
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def width():
+    return read_project(doc)["definitions"]["box"]["width"]
+
+
+def event(name):
+    events.append({"event": name, "width_um": width(), "revision": verify_geometry(doc)["revision"],
+                   "undo_count": doc.UndoCount})
+
+
+def finish(error=None):
+    write("native-gui.json", {"status": "FAIL" if error else "PASS", "error": error,
+                              "freecad": App.Version(), "events": events})
+    if error or not codex_phase:
+        close()
+
+
+def close():
+    if dock:
+        dock.disconnect_all()
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    Gui.getMainWindow().close()
+
+
+def safe(call):
+    def wrapped():
+        try:
+            call()
+        except Exception:
+            finish(traceback.format_exc())
+    return wrapped
+
+
+def test_pairing():
+    owner = dock.pair(folder / "pairing.json")
+    service = dock.service
+
+    def approve(actual_owner, proposal):
+        visual = dock.show_proposal(actual_owner, proposal)
+        expected = proposal["commands"]
+        if (actual_owner == owner and len(expected) == 1 and expected[0]["action"] == "AdjustDimension"
+                and expected[0]["target"] == "box" and expected[0]["field"] == "width"
+                and (expected[0]["value"], expected[0]["unit"]) in ((5, "cm"), (50, "mm"))
+                and proposal["can_apply"] and width() == 600000):
+            # Acceptance only, pinned to this synthetic document and this one change.
+            dock.apply()
+            event("external-preview-approved")
+            finish()
+        return visual
+
+    def authorize(actual_owner, action, arguments):
+        dock.show_action(actual_owner, action, arguments)
+        if (actual_owner == owner and action == "undo" and arguments.get("operation")
+                and width() == 650000):
+            dock.apply()
+            event("external-undo-approved")
+            finish()
+
+    service.on_preview = approve
+    service.on_authorize = authorize
+    write("ready.json", {"document": service.bind(doc)["document"], "project": "SYN_BOX",
+                         "label": "Agent acceptance cabinet", "instance": "box", "width_um": width()})
+
+    def watch():
+        if (folder / "finish").exists():
+            event("external-final-readback")
+            assert width() == 600000
+            finish()
+            close()
+
+    timer = QtCore.QTimer(dock, interval=250)
+    timer.timeout.connect(safe(watch))
+    timer.start()
+
+
+def verify_card():
+    if dock.task is not None:
+        QtCore.QTimer.singleShot(100, safe(verify_card))
+        return
+    card = dock.cards.current      # the dock queues approval cards (ApprovalCards); there is no .pending any more
+    assert card is not None and card.kind == "proposal", dock.transcript.toPlainText()
+    proposal = card.value
+    assert proposal["change"]["measurements"][0]["result_um"] == 650000
+    assert width() == 600000
+    assert "650 mm" in dock.card.toPlainText()
+    dock.grab().save(str(folder / "assistant-preview.png"))
+    event("chat-preview")
+    old = doc.UndoCount
+    dock.buttons["apply"].click()
+    assert width() == 650000 and doc.UndoCount == old + 1
+    event("chat-commit")
+    dock.buttons["undo"].click()
+    assert width() == 600000
+    event("chat-undo")
+    dock.buttons["redo"].click()
+    assert width() == 650000
+    event("chat-redo")
+    dock.buttons["undo"].click()
+    assert width() == 600000
+    # The same hash after native Undo and Redo must not revive an old proposal.
+    service = dock.service
+    bind = service.bind(doc)
+    result = service.preview_local(bind, [{"action": "AdjustDimension", "target": "box", "field": "width",
+                                           "value": 5, "unit": "cm"}], measurements={50000},
+                                 turns=["Make it 5 cm wider."])
+    doc.redo()
+    doc.undo()
+    try:
+        service.approve(result["proposal"])
+        raise AssertionError("Stale proposal approved")
+    except ValueError as exc:
+        assert getattr(exc, "code", None) == "STALE_DOCUMENT", str(exc)
+    dock.discard()
+    event("stale-preview-rejected-after-native-undo-redo")
+    assert width() == 600000
+    if codex_phase:
+        finish()
+        test_pairing()
+    elif os.environ.get("FORMAMILL_AGENT_EXTENDED") == "1":
+        extended()
+    else:
+        finish()
+
+
+def extended():
+    global doc
+    initial = dock.service.bind(doc)
+    def fill_editor():
+        editor = Qt.QApplication.activeModalWidget()
+        fields = editor.findChildren(Qt.QDoubleSpinBox)
+        assert fields[0].value() == 600
+        fields[0].setValue(650)
+        editor.accept()
+    from formamill.ui.views import automation
+    if automation.active():
+        # The FormaMill window: the Inspector replaces the modal editor (UI2).
+        Gui.runCommand("FormaMill_Edit")
+        field = automation.length_field("FMSize_width")
+        assert field.value == 600000
+        automation.type_value(field, 650)
+    else:
+        QtCore.QTimer.singleShot(100, safe(fill_editor))
+        Gui.runCommand("FormaMill_Edit")
+    assert verify_geometry(doc)["revision"] == next(e["revision"] for e in events if e["event"] == "chat-commit")
+    event("manual-chat-parity")
+    path = folder / "验收 工程.FCStd"
+    doc.saveAs(str(path))
+    App.closeDocument(doc.Name)
+    doc = App.openDocument(str(path))
+    assert width() == 650000
+    assert dock.service.bind(doc)["document"] != initial["document"]
+    event("native-reopen")
+    board = next(obj for obj in doc.Objects if getattr(obj, "PartID", None) == "box/top")
+    original = board.Shape.copy()
+    board.Shape = original.copy()
+    board.Placement.Base.x += 10
+    if dock.service.invoke("review", {"document": dock.service.bind(doc)["document"]})["ok"]:
+        board.Shape = next(obj for obj in doc.Objects if getattr(obj, "PartID", None) == "box/side-L").Shape.copy()
+    drift = dock.service.invoke("review", {"document": dock.service.bind(doc)["document"]})
+    assert drift["error"]["code"] == "GEOMETRY_DIVERGED", drift
+    events.append({"event": "native-drift-detected", "error": drift["error"]["code"]})
+    board.Shape = original
+    verify_geometry(doc)
+    App.closeDocument(doc.Name)
+
+    Gui.activateWorkbench("PartWorkbench")
+    assert not dock.active_lifecycle
+    Gui.activateWorkbench("FormaMillWorkbench")
+    assert dock.active_lifecycle and len(Gui.getMainWindow().findChildren(AssistantDock)) == 1
+    events.append({"event": "workbench-reactivated", "dock_count": 1})
+    draft = project("agent-draft", "验收 草稿")
+    draft["classification"] = "proposed"
+    doc = new_document(draft)
+    message = "Create a base cabinet named box, width 600 mm, depth 400 mm, height 720 mm."
+    dock.input.setPlainText(message)
+    dock.buttons["send"].click()
+    QtCore.QTimer.singleShot(150, safe(check_draft))
+
+
+def check_draft():
+    if dock.task is not None:
+        QtCore.QTimer.singleShot(150, safe(check_draft))
+        return
+    assert dock.cards.current is not None, dock.transcript.toPlainText()
+    assert not read_project(doc)["instances"]
+    dock.buttons["apply"].click()
+    design = read_project(doc)
+    only = next(iter(design["definitions"].values()))
+    assert [only[k] for k in ("width", "depth", "height")] == [600000, 400000, 720000]
+    verified = verify_geometry(doc)
+    binding = dock.service.bind(doc)
+    quote = _value(dock.service.invoke("quote", {"document": binding["document"]}))["quotation"]
+    assert quote["revision"] == binding["revision"] and verified["production_eligible"] is False
+    events.append({"event": "model-draft-and-quote", "sizes_um": [600000, 400000, 720000],
+                   "classification": design["classification"], "currency": quote["currency"],
+                   "evidence": next(row["evidence"] for row in reversed(dock.conversation.rows) if row["kind"] == "propose")})
+    export = _value(dock.service.invoke("export_job", binding))
+    render = _value(dock.service.invoke("render", binding))
+    QtCore.QTimer.singleShot(250, safe(lambda: check_outputs(export, render)))
+
+
+def check_outputs(export, render):
+    from shutil import copyfile
+    from zipfile import ZipFile
+    ids = [result["operation"] for result in (export, render)]
+    statuses = [_value(dock.service.invoke("operation_status", {"operation": oid})) for oid in ids]
+    assert not any(status["state"] == "failed" for status in statuses), statuses
+    if any(status["state"] != "ready" for status in statuses):
+        QtCore.QTimer.singleShot(500, safe(lambda: check_outputs(export, render)))
+        return
+    out = dock.service.outputs.folder
+    archive = out / ids[0] / "reference-job.zip"
+    with ZipFile(archive) as zip_file:
+        manifest = json.loads(zip_file.read("manifest.json"))
+        assert manifest["revision"] == export["revision"] and not manifest["production_eligible"]
+        assert zip_file.testzip() is None
+    rendered = json.loads((out / ids[1] / "render" / "render-manifest.json").read_text(encoding="utf-8"))
+    assert rendered["revision"] == render["revision"]
+    assert len(rendered["views"]) == 3
+    artifact = statuses[0]["artifacts"][0]["artifact"]
+    chunk = _value(dock.service.invoke("read_artifact", {"artifact": artifact}))
+    assert chunk["size"] == archive.stat().st_size and chunk["base64"].startswith("UEs")
+    copyfile(archive, folder / "reference-job.zip")
+    copyfile(out / ids[1] / "render" / "render-manifest.json", folder / "render-manifest.json")
+    events.extend({"event": "revision-bound-output", **status} for status in statuses)
+    finish()
+
+
+def begin():
+    global dock, doc
+    Gui.activateWorkbench("FormaMillWorkbench")
+    dock = Gui.getMainWindow().findChild(AssistantDock, "FormaMillDesignAssistant")
+    assert dock is not None
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    p = syn_box()
+    p["label"] = "Agent acceptance cabinet"
+    doc = new_document(p)
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.activeDocument().activeView().fitAll()
+    group = next(obj for obj in doc.Objects if getattr(obj, "InstanceID", None) == "box")
+    Gui.Selection.clearSelection()
+    Gui.Selection.addSelection(doc.Name, group.Name)
+    event("selected")
+    dock.input.setPlainText("Make the selected cabinet 5 cm wider.")
+    dock.buttons["send"].click()
+    QtCore.QTimer.singleShot(100, safe(verify_card))
+
+
+QtCore.QTimer.singleShot(500, safe(begin))

@@ -1,0 +1,266 @@
+"""Drive the English operator workflow through the installed FreeCAD commands."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+from zipfile import ZipFile
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtGui, QtWidgets as Qt
+
+root = Path(os.environ["FORMAMILL_ROOT"])
+out = Path(os.environ["FORMAMILL_GUI_REPORT"])
+out.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(root))
+
+from formamill.freecad_host import read_project, verify_geometry
+
+Qt.QApplication.setAttribute(QtCore.Qt.AA_DontUseNativeDialogs)
+main = Gui.getMainWindow()
+events = []
+recording = os.environ.get("FORMAMILL_RECORD_GUI") == "1"
+frame_dir = out / "frames"
+frame_timer = QtCore.QTimer(main)
+frame_count = 0
+
+
+def record_frame():
+    global frame_count
+    base = main.grab()
+    modal = Qt.QApplication.activeModalWidget()
+    if modal is not None:
+        widget = modal.grab()
+        painter = QtGui.QPainter(base)
+        scale = base.devicePixelRatio()
+        painter.drawPixmap(round((base.width() - widget.width()) / (2*scale)),
+                           round((base.height() - widget.height()) / (2*scale)), widget)
+        painter.end()
+    image = base.scaled(1280, 720, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+    canvas = QtGui.QPixmap(1280, 720)
+    canvas.fill(QtGui.QColor("#202020"))
+    painter = QtGui.QPainter(canvas)
+    painter.drawPixmap((1280 - image.width()) // 2, (720 - image.height()) // 2, image)
+    painter.end()
+    frame_count += 1
+    canvas.save(str(frame_dir / f"{frame_count:06}.png"))
+
+
+if recording:
+    frame_dir.mkdir(exist_ok=True)
+    frame_timer.timeout.connect(record_frame)
+    frame_timer.start(250)
+
+project_path = out / "Workshop 测试 Project.fmill"
+job_path = out / "Review 审查 Job.zip"
+render_path = out / "Render 材质 Views"
+render_path.mkdir(exist_ok=True)
+
+
+def capture(key, detail=None, dialog=None):
+    value = {"step": key, "seconds": time.perf_counter() - started, "detail": detail}
+    name = f"{len(events)+1:02}-{key}.png"
+    (dialog or main).grab().save(str(out / name))
+    value["frame"] = name
+    events.append(value)
+    (out / "progress.json").write_text(json.dumps(events, indent=2, ensure_ascii=False)+"\n")
+
+
+def wait_for(check, accept, timeout=45):
+    deadline = time.perf_counter() + timeout
+
+    def poll():
+        try:
+            value = check()
+            if value:
+                accept(value)
+            elif time.perf_counter() > deadline:
+                raise TimeoutError("Operator action timed out")
+            else:
+                QtCore.QTimer.singleShot(80, poll)
+        except Exception:
+            import traceback
+            finish(traceback.format_exc())
+    QtCore.QTimer.singleShot(80, poll)
+
+
+def dialog(kind, act, timeout=45):
+    wait_for(lambda: (w if isinstance(w := Qt.QApplication.activeModalWidget(), kind) else None), act, timeout)
+
+
+def accept_file(target):
+    def accept(dlg):
+        name = dlg.findChild(Qt.QLineEdit, "fileNameEdit")
+        dlg.setDirectory(str(target if target.is_dir() else target.parent))
+        if not target.is_dir():
+            dlg.selectFile(target.name)
+            if name is not None:
+                name.setText(target.name)
+        capture("file-dialog", str(target), dlg)
+        controls = dlg.findChild(Qt.QDialogButtonBox)
+        button = (controls.button(Qt.QDialogButtonBox.Save) or controls.button(Qt.QDialogButtonBox.Open)) if controls else None
+        QtCore.QTimer.singleShot(150, button.click if button else dlg.accept)
+        QtCore.QTimer.singleShot(2000, lambda: finish(f"File dialog did not close: {target}") if dlg.isVisible() else None)
+    return accept
+
+
+def finish(error=None):
+    frame_timer.stop()
+    result = {"status": "FAIL" if error else "PASS", "events": events, "error": error,
+              "host": App.Version(), "recorded_frames": frame_count, "nominal_fps": 4 if recording else None}
+    (out / "operator-workflow.json").write_text(json.dumps(result, indent=2, ensure_ascii=False)+"\n")
+    active = Qt.QApplication.activeModalWidget()
+    if active is not None and hasattr(active, "reject"):
+        active.reject()
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    QtCore.QTimer.singleShot(0, main.close)
+
+
+def reopen():
+    active = App.ActiveDocument
+    expected = verify_geometry(active)
+    App.closeDocument(active.Name)
+    dialog(Qt.QFileDialog, accept_file(project_path))
+    Gui.runCommand("FormaMill_Open")
+    active = App.ActiveDocument
+    assert verify_geometry(active)["revision"] == expected["revision"]
+    capture("portable-reopened", {"revision": expected["revision"], "width_um": 760000})
+    def select_chinese(box):
+        assert box.comboBoxItems() == ["English", "简体中文", "繁體中文"]
+        box.setTextValue("简体中文")
+        capture("chinese-toggle", box.textValue(), box)
+        box.accept()
+    dialog(Qt.QInputDialog, select_chinese)
+    Gui.runCommand("FormaMill_Language")
+    assert Gui.getLocale() == "Chinese (Simplified)"
+    assert verify_geometry(active)["manufacturing_digest"] == expected["manufacturing_digest"]
+    finish()
+
+
+def render():
+    def rendered(box):
+        if not (render_path / "render-manifest.json").is_file():
+            finish(box.text())
+            return
+        capture("render-complete", box.text(), box)
+        box.accept()
+        QtCore.QTimer.singleShot(100, reopen)
+    dialog(Qt.QFileDialog, accept_file(render_path))
+    Gui.runCommand("FormaMill_Render")
+    dialog(Qt.QMessageBox, rendered, 200)
+
+
+def export():
+    def saved(box):
+        if not job_path.is_file():
+            finish(box.text())
+            return
+        with ZipFile(job_path) as f:
+            manifest = json.loads(f.read("manifest.json"))
+            assert manifest["revision"] == verify_geometry(App.ActiveDocument)["revision"]
+            assert not manifest["machine_ready"]
+            capture("job-export", {"artifact_count": len(manifest["files"]), "parts": len(manifest["part_ids"])}, box)
+        box.accept()
+        QtCore.QTimer.singleShot(100, render)
+    dialog(Qt.QFileDialog, accept_file(job_path))
+    Gui.runCommand("FormaMill_Export")
+    dialog(Qt.QMessageBox, saved, 100)
+
+
+def review():
+    assert read_project(App.ActiveDocument)["definitions"]["box"]["width"] == 760000
+    App.ActiveDocument.undo()
+    assert read_project(App.ActiveDocument)["definitions"]["box"]["width"] == 710000
+    App.ActiveDocument.redo()
+    assert read_project(App.ActiveDocument)["definitions"]["box"]["width"] == 760000
+
+    def close_review(box):
+        editor = box.findChild(Qt.QPlainTextEdit)
+        assert editor is not None and "REFERENCE ONLY" in editor.toPlainText()
+        capture("board-review", editor.toPlainText(), box)
+        box.reject()
+    from formamill.ui.views import automation
+    if automation.active():
+        # The FormaMill window: the cut list is the Make stage, with the reference notice in its job panel (UI6).
+        Gui.runCommand("FormaMill_Bill")
+        shell = automation.shell()
+        notice = " ".join(w.text() for w in shell.make.right.findChildren(Qt.QLabel))
+        assert "Reference only" in notice and shell.stage == "make", notice
+        capture("board-review", notice)
+        shell.set_stage("design")
+    else:
+        dialog(Qt.QDialog, close_review)
+        Gui.runCommand("FormaMill_Bill")
+    dialog(Qt.QFileDialog, accept_file(project_path))
+    Gui.runCommand("FormaMill_Save")
+    assert project_path.is_file()
+    capture("portable-saved")
+    QtCore.QTimer.singleShot(100, export)
+
+
+def prompt():
+    def enter(dlg):
+        dlg.setTextValue("Set box width to 760 mm.")
+        capture("ai-request", dlg.textValue(), dlg)
+        dlg.accept()
+
+    def confirm(box):
+        assert "Apply this draft edit?" in box.text(), box.text()
+        capture("ai-preview", box.text(), box)
+        box.button(Qt.QMessageBox.Yes).click()
+        QtCore.QTimer.singleShot(100, review)
+
+    dialog(Qt.QInputDialog, enter)
+    Gui.runCommand("FormaMill_AIClassic")
+    dialog(Qt.QMessageBox, confirm, 90)
+
+
+def begin():
+    try:
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        Gui.activateWorkbench("FormaMillWorkbench")
+        Gui.setLocale("en")
+
+        def choose(dlg):
+            dlg.setTextValue("SYN_BOX sample")
+            capture("new-project", dlg.labelText(), dlg)
+            dlg.accept()
+
+        dialog(Qt.QInputDialog, choose)
+        Gui.runCommand("FormaMill_New")
+        doc = App.ActiveDocument
+        assert read_project(doc)["id"] == "SYN_BOX"
+        part = next(o for o in doc.Objects if getattr(o, "PartID", None) == "box/top")
+        Gui.Selection.addSelection(doc.Name, part.Name)
+
+        def set_width(dlg):
+            fields = dlg.findChildren(Qt.QDoubleSpinBox)
+            assert fields[0].value() == 600.0
+            fields[0].setValue(710.0)
+            capture("edit-board", {"width": 710}, dlg)
+            dlg.accept()
+
+        from formamill.ui.views import automation
+        if automation.active():
+            # The FormaMill window: the Inspector replaces the modal editor (UI2).
+            Gui.runCommand("FormaMill_Edit")
+            field = automation.length_field("FMSize_width")
+            assert field.value == 600000
+            automation.type_value(field, 710)
+            capture("edit-board", {"width": 710})
+        else:
+            dialog(Qt.QDialog, set_width)
+            Gui.runCommand("FormaMill_Edit")
+        assert read_project(doc)["definitions"]["box"]["width"] == 710000
+        capture("native-width-applied")
+        QtCore.QTimer.singleShot(100, prompt)
+    except Exception:
+        import traceback
+        finish(traceback.format_exc())
+
+
+started = time.perf_counter()
+QtCore.QTimer.singleShot(500, begin)

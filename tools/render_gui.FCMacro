@@ -1,0 +1,225 @@
+"""Start after start.FCMacro in a dedicated desktop test profile with no other document."""
+import json
+import os
+from pathlib import Path
+import time
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+from formamill.desktop_locale import SIMPLIFIED_CHINESE, set_language
+from formamill.domain import digest
+from formamill.freecad_host import new_document, verify_geometry
+from formamill.render.examples import island, walk_in
+
+root = Path(os.environ["FORMAMILL_RENDER_QA"]).resolve()
+assert Path(os.environ["FORMAMILL_PREFERENCES_DIR"]).resolve() == root / "profile"
+assert App.ConfigGet("Application") == "FormaMill" and not App.listDocuments()
+win = Gui.getMainWindow()
+evidence = {"engine": App.Version(), "status": "active"}
+doc = panel = None
+deadline = time.monotonic() + 240
+
+
+def write():
+    (root / "result.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def close():
+    if panel is not None:
+        panel.close()
+    if doc is not None and doc.Name in App.listDocuments():
+        App.closeDocument(doc.Name)
+    if not App.listDocuments():
+        win.close()
+
+
+def later(call, delay=240):
+    def run():
+        try:
+            assert time.monotonic() < deadline, "Workbench timeout"
+            call()
+        except Exception:
+            evidence.update(status="failed", error=traceback.format_exc())
+            write()
+            QtCore.QTimer.singleShot(100, close)
+    QtCore.QTimer.singleShot(delay, run)
+
+
+def home():
+    set_language(SIMPLIFIED_CHINESE)
+    win.resize(1440, 915)
+    later(click, 750)
+
+
+def click():
+    global panel, doc
+    button = win.findChild(Qt.QAbstractButton, "FMRenderExample")
+    assert button is not None and button.isVisible(), "Home sample is not reachable"
+    assert win.grab().save(str(root / "home.png"))
+    evidence["button"] = button.text()
+    write()
+    button.click()
+    doc = App.ActiveDocument
+    panel = win.findChild(Qt.QDialog, "FMStudio")
+    assert doc and panel and panel.isVisible(), "Photography panel not open"
+    assert panel.operation, panel.status.text()
+    later(preview)
+
+
+def done():
+    if panel.timer.isActive():
+        return False
+    task = panel.service.outputs.tasks[panel.operation]
+    assert task["state"] == "ready", panel.status.text()
+    assert not panel.pixmap.isNull()
+    assert verify_geometry(doc)["revision"] == task["revision"] == digest(island())
+    evidence[task["settings"]["quality"]] = {"size": panel.pixmap.width(), "revision": task["revision"],
+                                              "state": task["state"], "files": len(task["artifacts"])}
+    write()
+    return True
+
+
+def preview():
+    if not done():
+        return later(preview)
+    assert panel.pixmap.width() == 768
+    assert panel.grab().save(str(root / "studio.png"))
+    panel.findChild(Qt.QToolButton, "FMRender_loft").click()
+    panel.findChild(Qt.QToolButton, "FMQuickFinish_oak").click()
+    later(changed, 600)
+
+
+def changed():
+    if panel.delay.isActive() or not done():
+        return later(changed)
+    assert panel.current_task["settings"]["preset"] == "loft"
+    assert panel.compare.isVisible()
+    assert panel.grab().save(str(root / "quick.png"))
+    panel.toggle.click()
+    panel.angle.setValue(-6)
+    panel.lens.setValue(35)
+    panel.zoom.setValue(110)
+    panel.tabs.setCurrentIndex(3)
+    panel.try_ai.click()
+    assert panel.timer.isActive(), panel.status.text()
+    later(final)
+
+
+def final():
+    if not done():
+        return later(final)
+    assert panel.pixmap.width() == 1920 and panel.try_ai.isEnabled()
+    assert panel.grab().save(str(root / "loft.png"))
+    later(composite)
+
+
+def composite():
+    dialog = panel.findChild(Qt.QDialog, "FMRenderComposite")
+    assert dialog and dialog.isVisible()
+    assert dialog.grab().save(str(root / "background.png"))
+    dialog.new_room.click()
+    later(prompt)
+
+
+def prompt():
+    dialog = panel.findChild(Qt.QDialog, "FMRenderComposite")
+    request = dialog.findChild(Qt.QDialog, "FMGenerateRoom")
+    assert request and request.isVisible() and not request.timer.isActive()
+    assert request.grab().save(str(root / "online.png"))
+    request.cancel.click()
+    dialog.close()
+    assert verify_geometry(doc)["revision"] == digest(island())
+    panel.close()
+    later(reopen)
+
+
+def reopen():
+    global panel
+    from formamill.shell import current
+    assert current().stage == "design" and current().top.photo.isEnabled()
+    assert win.grab().save(str(root / "design.png"))
+    Gui.Selection.clearSelection()
+    group = next(obj for obj in doc.Objects if getattr(obj, "InstanceID", None) == "pantry")
+    Gui.Selection.addSelection(doc.Name, group.Name)
+    Gui.activeDocument().activeView().viewAxonometric()
+    current().top.photo.click()
+    panel = win.findChild(Qt.QDialog, "FMStudio")
+    assert panel and panel.isVisible() and panel.operation is None
+    assert panel.pixmap.width() == 1920 and panel.current_task["settings"]["preset"] == "loft"
+    assert not panel.service.outputs._previews
+    evidence["return_to_photo"] = True
+    evidence["canvas_view"] = panel.canvas_pose
+    evidence["selection"] = panel.selected_module
+    assert panel.canvas_pose and panel.selected_module == "pantry"
+    selection = panel.findChild(Qt.QCheckBox, "FMQuickSelection")
+    match = panel.findChild(Qt.QPushButton, "FMQuick_canvas")
+    assert selection.isVisible() and match.isVisible()
+    selection.click()
+    match.click()
+    later(orientation, 600)
+
+
+def orientation():
+    if panel.delay.isActive() or not done():
+        return later(orientation)
+    options = panel.current_task["settings"]
+    assert options["focus"] == "pantry" and options["isolate"] and "angle" not in options
+    assert options["canvas_view"] == evidence["canvas_view"]
+    manifest = json.loads((panel.folder / "render-manifest.json").read_bytes())
+    parts = manifest["part_ids"]
+    assert parts and all(s.startswith("pantry/") for s in parts)
+    assert len(parts) == sum(p["module_id"] == "pantry" for p in panel.rows)
+    evidence["isolated_parts"] = len(parts)
+    assert panel.grab().save(str(root / "selection.png"))
+    evidence["height_for_width"] = [panel.hasHeightForWidth(), panel.heightForWidth(750)]
+    panel.resize(750, 556)
+    later(compact)
+
+
+def compact():
+    assert panel.grab().save(str(root / "compact.png"))
+    evidence["compact"] = [panel.width(), panel.height()]
+    assert panel.save_final.isVisible() and panel.save_final.isEnabled()
+    assert panel.width() <= 750 and panel.height() <= 556
+    panel.findChild(Qt.QPushButton, "FMQuick_elevation").click()
+    panel.quick.only_selected.click()
+    assert "canvas_view" not in panel.recipe() and "focus" not in panel.recipe()
+    assert panel.recipe()["views"] == ["elevation"] and not panel.recipe()["isolate"]
+    panel.close()
+    App.closeDocument(doc.Name)
+    later(showroom)
+
+
+def showroom():
+    global doc, panel
+    from formamill.shell import current
+    doc = new_document(walk_in())
+    current().set_stage("design")
+    current().top.photo.click()
+    panel = win.findChild(Qt.QDialog, "FMStudio")
+    assert panel and panel.isVisible()
+    panel.findChild(Qt.QToolButton, "FMRender_boutique").click()
+    button = panel.findChild(Qt.QPushButton, "FMQuick_aisle")
+    assert button and button.isVisible()
+    button.click()
+    later(aisle, 650)
+
+
+def aisle():
+    if panel.delay.isActive() or panel.timer.isActive():
+        return later(aisle)
+    task = panel.current_task
+    assert task and task["state"] == "ready" and task["settings"]["views"] == ["aisle"], panel.status.text()
+    assert verify_geometry(doc)["revision"] == task["revision"] == digest(walk_in())
+    assert panel.grab().save(str(root / "aisle.png"))
+    evidence["aisle"] = {"parts": len(panel.rows), "view": panel.result.currentData(), "revision": task["revision"]}
+    evidence["status"] = "passed"
+    write()
+    later(close)
+
+
+write()
+later(home, 900)

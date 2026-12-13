@@ -1,0 +1,118 @@
+"""Screenshot every FormaMill screen in English, Simplified and Traditional Chinese, light and dark, at 1280x720 and
+1920x1080, with JSON facts per shot, then quit (ROADMAP G7).
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_matrix.FCMacro audit/evidence/ui/UI1 \
+        --env FORMAMILL_UI_SCREENS=start,design,selected,save-failed,engineering
+
+Screens are defined in tools/ui_probes/screens.py; FORMAMILL_UI_SCREENS picks them (default: all).
+FORMAMILL_UI_MATRIX=small runs English light 1280x720 only (for quick iterations).
+"""
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import time
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+out.mkdir(parents=True, exist_ok=True)
+root = Path(os.environ["FORMAMILL_ROOT"])
+screens = runpy.run_path(str(root / "tools" / "ui_probes" / "screens.py"))
+SCREENS = screens["SCREENS"]
+wanted = [s for s in os.environ.get("FORMAMILL_UI_SCREENS", ",".join(SCREENS)).split(",") if s]
+LANGS = [("en", "English"), ("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)")]
+THEMES = ["light", "dark"]
+SIZES = [(1280, 720), (1920, 1080)]
+if os.environ.get("FORMAMILL_UI_MATRIX") == "small":
+    LANGS, THEMES, SIZES = LANGS[:1], THEMES[:1], SIZES[:1]
+W = Gui.getMainWindow()
+report = {"screens": {}, "errors": [], "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+def settle(seconds=0.25):
+    end = time.time() + seconds
+    while time.time() < end:
+        Qt.QApplication.instance().processEvents()
+        # The whole run happens inside one timer callback, where deleteLater() never runs on its own; flush it so
+        # rebuilt panels do not pile up and slow every later shot.
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        time.sleep(0.02)
+
+
+def set_language(name):
+    from formamill.desktop_locale import set_language as apply
+    apply(name)
+    from formamill.shell import current
+    shell = current()
+    shell.actions.locale.refresh()
+    settle(0.2)
+
+
+def resize(w, h):
+    if W.isMaximized() or W.isFullScreen():
+        W.showNormal()
+    W.resize(w, h)
+    settle(0.4)
+
+
+def run():
+    from formamill.shell import current
+    shell = current()
+    ctx = screens["Probe"](shell, out)
+    # Theme and language changes restyle the whole window, so they are the outer loops.
+    for theme in THEMES:
+        shell.set_theme(theme)
+        for code, lang in LANGS:
+            set_language(lang)
+            for name in wanted:
+                setup, check = SCREENS[name]
+                for w, h in SIZES:
+                    key = f"{name}_{code}_{theme}_{w}x{h}"
+                    try:
+                        resize(w, h)
+                        setup(ctx)
+                        settle(0.5)
+                        Gui.updateGui()
+                        from formamill.ui.views.capture import screenshot
+                        image = screenshot(W)
+                        image.save(str(out / f"{key}.png"))
+                        facts = check(ctx) if check else {}
+                        facts.update(screens["common_facts"](shell, code))
+                        if facts.get("stock_docks_visible") and name != "engineering":
+                            report["errors"].append({"shot": key, "error": "stock docks visible outside engineering mode: "
+                                                     + ", ".join(facts["stock_docks_visible"])})
+                        facts["window"] = [W.width(), W.height()]
+                        facts["image"] = [image.width(), image.height()]
+                        report["screens"][key] = facts
+                    except Exception:
+                        report["errors"].append({"shot": key, "error": traceback.format_exc()[-3000:]})
+                    finally:
+                        try:
+                            ctx.teardown()
+                        except Exception:
+                            report["errors"].append({"shot": key, "teardown": traceback.format_exc()[-1500:]})
+    set_language("English")
+    report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    report["cjk_in_english"] = sorted(k for k, v in report["screens"].items() if v.get("cjk_in_english"))
+    (out / "matrix.json").write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    for doc in list(App.listDocuments()):
+        App.closeDocument(doc)
+    W.close()
+    QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+def _safe():
+    try:
+        run()
+    except Exception:
+        (out / "matrix-crash.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        W.close()
+        QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+QtCore.QTimer.singleShot(3000, _safe)
