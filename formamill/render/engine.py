@@ -5,6 +5,7 @@ from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 import time
 
 import drjit as dr
@@ -37,6 +38,20 @@ def denoise_cpu(pixels, preview):
                           hdr=True, quality="balanced" if preview else "high")
 
 
+def render_rgb(scene, eye, integrator, spp, seed):
+    """Return linear RGB for our three-channel HDR film, including visibility passes."""
+    if sys.platform != "darwin" or mi.variant() != "scalar_rgb":
+        return np.array(mi.render(scene, sensor=eye, integrator=integrator, spp=spp, seed=seed))
+    # The signed FreeCAD Python on macOS cannot run the JIT bitmap converter used by
+    # HDRFilm.develop(). Read the raw scalar accumulation and normalize the RGB sums here.
+    integrator.render(scene, sensor=eye, spp=spp, seed=seed, develop=False)
+    rgbw = np.asarray(eye.film().develop(raw=True))
+    if rgbw.ndim != 3 or rgbw.shape[-1] != 4:
+        raise RuntimeError("Expected an RGB film with a sample weight channel.")
+    weight = rgbw[..., 3:]
+    return rgbw[..., :3] / np.where(weight == 0, 1.0, weight)
+
+
 def trace(scene, cam, size, quality, gpu):
     start_time = time.perf_counter()
     w, h = size
@@ -47,8 +62,7 @@ def trace(scene, cam, size, quality, gpu):
             "hide_emitters": cam["hide_emitters"]}
     if not gpu:
         # The scalar AOV integrator is disproportionately expensive. The CPU filter uses RGB alone.
-        light = mi.render(scene, sensor=eye, integrator=mi.load_dict(path), spp=spp, seed=197)
-        raw = np.array(light)
+        raw = render_rgb(scene, eye, mi.load_dict(path), spp, 197)
         traced = time.perf_counter()
         pixels = denoise_cpu(raw, quality == "preview")
         return pixels, spp, traced - start_time, time.perf_counter() - traced
@@ -112,8 +126,8 @@ def mask_coverage(scene, cam, size, gpu):
     coverage = np.ones((h, w), dtype=np.float32)
     for start in range(0, samples, batch):
         n = min(samples - start, batch)
-        result = mi.render(scene, sensor=eye, integrator=integrator, spp=n, seed=197 + start)
-        coverage -= np.array(result)[:, :, 0] * (n / samples)
+        result = render_rgb(scene, eye, integrator, n, 197 + start)
+        coverage -= result[:, :, 0] * (n / samples)
     return np.rint(255 * np.clip(coverage, 0, 1)).astype(np.uint8)
 
 

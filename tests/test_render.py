@@ -370,3 +370,26 @@ def test_short_photo_requests_do_not_silently_ignore_other_instructions():
     for text in ("请不要渲染", "渲染主图，把柜子加宽十公分", "渲染4:5和16:9", "渲染日光和暖光",
                  "渲染门板换成胡桃木，再换成其他颜色", "渲染一张上传到展厅"):
         assert shortcut(text) is None
+
+
+def test_mac_scalar_uses_raw_film_and_normalizes_nonuniform_weights(monkeypatch):
+    from formamill.render import engine
+
+    class Film:
+        def develop(self, *, raw):
+            assert raw
+            return np.array([[[2, 4, 6, 2], [0, 0, 0, 0], [1, 2, 3, 0.5]]], dtype=np.float32)
+
+    class Sensor:
+        def film(self):
+            return Film()
+
+    class Integrator:
+        def render(self, scene, *, sensor, spp, seed, develop):
+            assert not develop and scene is sample and sensor is eye and (spp, seed) == (5, 197)
+
+    sample, eye = object(), Sensor()
+    monkeypatch.setattr(engine.sys, "platform", "darwin")
+    monkeypatch.setattr(engine.mi, "variant", lambda: "scalar_rgb")
+    result = engine.render_rgb(sample, eye, Integrator(), 5, 197)
+    np.testing.assert_array_equal(result, [[[1, 2, 3], [0, 0, 0], [2, 4, 6]]])
