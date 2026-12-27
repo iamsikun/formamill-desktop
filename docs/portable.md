@@ -25,15 +25,17 @@ Use the **SHA256SUMS.txt attached to Preview 2** to check these files. The insta
 
 | | Preview 2 | Reduced build |
 | --- | ---: | ---: |
-| ZIP | 861 MB | ZIPSIZE |
-| Extracted | 2,567 MB in 40,305 files | SLIMSIZE |
-| Extracted, after `Launch-Low-Space.cmd` compresses the folder (NTFS) | not available | LZXSIZE |
+| ZIP | 861 MB | 286 MB |
+| Extracted | 2,567 MB in 40,305 files | 631 MB in 4,410 files |
+| Extracted, after `Launch-Low-Space.cmd` compresses the folder (NTFS) | not available | 290 MB on disk |
 
 - The engine keeps the modelling core and these workbenches: Assembly, Draft, Import, Inspection, Material, Measure, Mesh, Part, Part Design, Points, Sketcher, Spreadsheet, Surface and TechDraw. FormaMill's own window uses no others.
 - CAD tools mode no longer offers FEM, CAM, BIM, OpenSCAD, Robot, Reverse Engineering, the Addon Manager or the web browser. The shaft-calculation wizard in Part Design needs the plotting library and is also gone. Macros that import matplotlib, SciPy, pandas or VTK need the full build: add `--full-engine` to the packaging command.
 - Every kept `.dll`, `.pyd` and `.exe` is byte-for-byte upstream. `metadata/slim-package.json` lists them with SHA-256 digests, and the release check compares each one and confirms that every DLL they load is in the package or part of Windows.
 - Python modules ship compiled, in a form that does not depend on file times. Preview 2 carried bytecode that any ZIP extraction invalidates, so each start compiled the engine's Python code again.
 - `Launch-Low-Space.cmd` asks Windows to compress the app folder once with `compact /exe:lzx`. On drives that are not NTFS nothing changes. Undo it with `compact /u /s /exe:lzx` inside the folder.
+
+Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a space and Chinese characters: the packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passes through `Launch-FormaMill.cmd` and through `Launch-Low-Space.cmd`, before and after the folder is compressed. The app ran without a visible desktop. Windows 10 and older graphics hardware are untested.
 
 ## Verification on the Mac mini
 
