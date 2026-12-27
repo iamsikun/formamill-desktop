@@ -3,12 +3,14 @@ its committed snapshot, an ``.FCStd`` through the project graph stored in its Do
 names, file names and cabinet IDs."""
 from __future__ import annotations
 
+from functools import lru_cache
 from hashlib import sha1
 import json
 from pathlib import Path
 import time
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 from ..domain import compile_project, digest
 from .strings import add, text
@@ -46,6 +48,22 @@ add({
 })
 
 
+def _native_graph(path):
+    """Stream through the end for XML and ZIP integrity, discarding the CAD object properties as we go."""
+    value = None
+    with ZipFile(path) as archive:
+        xml = archive.getinfo("Document.xml")
+        if xml.file_size > 100_000_000:  # same ceiling as native_file.read_native_project
+            raise ValueError("Native document is too large to preview.")
+        with archive.open(xml) as stream:
+            for _, node in ET.iterparse(stream):
+                if value is None and node.tag == "Property" and node.get("name") == "ProjectJSON":
+                    value = node.find("String").attrib["value"]
+                if node.tag != "String":  # keep String attributes only until their enclosing Property ends
+                    node.clear()
+    return json.loads(value) if value is not None else None
+
+
 def read_any(path):
     """The project graph stored in a .fmill or .FCStd file, or None if it cannot be read."""
     path = Path(path)
@@ -54,17 +72,57 @@ def read_any(path):
             from ..storage import load
             return load(path)[0]
         if path.suffix.lower() == ".fcstd":
-            with ZipFile(path) as archive:
-                root = ET.fromstring(archive.read("Document.xml"))
-            for prop in root.iter("Property"):
-                if prop.get("name") == "ProjectJSON":
-                    node = prop.find("String")
-                    return json.loads(node.get("value")) if node is not None else None
+            return _native_graph(path)
         if path.suffix.lower() == ".json":
             return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, KeyError, BadZipFile, ET.ParseError, Exception):
+    except Exception:
         return None
     return None
+
+
+class _Summary(NamedTuple):
+    label: str
+    room: str
+    cabinets: tuple[str, ...]
+    revision: str
+    boards: int
+    issues: int | None
+
+
+def _summarize(path):
+    if path.suffix.lower() == ".fmill":
+        from ..storage import load_compiled
+        p, compiled = load_compiled(path, preview=True)
+    else:
+        p = read_any(path)
+        if p is None:
+            raise ValueError("No readable project.")
+        try:
+            compiled = compile_project(p)
+        except ValueError:
+            compiled = None
+    label, room = p.get("label") or path.stem, p.get("room", "")
+    if not isinstance(label, str) or not isinstance(room, str) or not isinstance(p["instances"], dict):
+        raise ValueError("Invalid project metadata.")
+    return _Summary(label, room, tuple(sorted(p["instances"])),
+                    compiled["revision"][:6] if compiled else digest(p)[:6],
+                    len(compiled["parts"]) if compiled else 0, len(compiled["issues"]) if compiled else None)
+
+
+@lru_cache(maxsize=48)
+def _cached_summary(path, stamp):
+    """Only small, language-independent display data. Exceptions are retried on the next refresh."""
+    return _summarize(path)
+
+
+def _summary(path, stat):
+    if path.suffix.lower() == ".fmill":
+        # The main database's timestamp alone cannot identify the committed state while a journal is active.
+        database = path.resolve()
+        if any(Path(str(database) + suffix).exists() for suffix in ("-wal", "-journal")):
+            return _summarize(path)
+    stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return _cached_summary(path.absolute(), stamp)
 
 
 def thumbnail_name(path):
@@ -86,25 +144,23 @@ def rows(paths, lang="en", *, stages=None, thumbnails=None):
     for path in paths:
         path = Path(path)
         try:
-            mtime = path.stat().st_mtime
+            stat = path.stat()
         except OSError:
             continue
-        p = read_any(path)
+        mtime = stat.st_mtime
+        thumbnail = thumbnails / thumbnail_name(path) if thumbnails else None
         row = {"path": str(path), "name": path.stem, "folder": str(path.parent), "edited": edited_label(mtime, lang),
                "mtime": mtime, "stage": text(f"stage.{stages.get(str(path), 'design')}", lang),
-               "thumbnail": str(thumbnails / thumbnail_name(path)) if thumbnails and (thumbnails / thumbnail_name(path)).is_file() else None}
-        if p is None:
+               "thumbnail": str(thumbnail) if thumbnail and thumbnail.is_file() else None}
+        try:
+            summary = _summary(path, stat)
+        except Exception:  # a corrupt, busy or missing file must not prevent the other projects from appearing
             row.update(revision="", status=text("start.unreadable", lang), tone="err", cabinets=[], label=path.stem)
         else:
-            try:
-                compiled = compile_project(p)
-                count = len(compiled["issues"])
-                boards = len(compiled["parts"])
-            except ValueError:
-                count, boards = None, 0
-            row.update(label=p.get("label") or path.stem, revision=digest(p)[:6], cabinets=sorted(p["instances"]),
-                       boards=boards, status=text("status.issues", lang, n=count) if count is not None else "",
-                       tone="warn" if count else "ok", room=p.get("room", ""))
+            count = summary.issues
+            row.update(label=summary.label, revision=summary.revision, cabinets=list(summary.cabinets),
+                       boards=summary.boards, status=text("status.issues", lang, n=count) if count is not None else "",
+                       tone="warn" if count else "ok", room=summary.room)
         result.append(row)
     return sorted(result, key=lambda r: -r["mtime"])
 

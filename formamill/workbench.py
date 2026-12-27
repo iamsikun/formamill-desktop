@@ -334,6 +334,8 @@ class Actions:
                 raise ValueError(result["error"]["message"])
         else:
             new_document(syn_box() if sample else project(f"job-{uuid4().hex[:10]}", label))
+        if (shell := _inspector_shell()) is not None:
+            shell.set_stage("design")
         self._fit()
 
     def brief(self):

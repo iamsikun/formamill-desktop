@@ -213,17 +213,23 @@ def test_legacy_request_keeps_project_ids_out_of_user_turn(monkeypatch):
 
 def test_mcp_http_token_needs_entropy():
     """proof2 C0: a 32x'a' token was accepted."""
-    import secrets
+    from base64 import urlsafe_b64encode
+    from random import Random
     pytest.importorskip("mcp")
     from formamill.agent_mcp import loopback_http_app, make_server, strong_token
 
     server = make_server([], lambda name, args: {"ok": True, "data": {}})
-    for weak in ("a" * 32, "T" * 40, "test-token-" * 4, "abcdefghijklmnopqrstuvwxyzABCDEF", "short"):
+    for weak in ("a" * 32, "T" * 40, "test-token-" * 4, "abcdefghijklmnopqrstuvwxyzABCDEF", "short",
+                 "71824139847621617374927728445131"):
         assert not strong_token(weak)
         with pytest.raises(ValueError):
             loopback_http_app(server, port=8771, token=weak)
-    assert all(strong_token(secrets.token_urlsafe(32)) for _ in range(200))
-    assert all(strong_token(secrets.token_hex(16)) for _ in range(200))
+    # Fixed test data only. A fresh random batch can include a 32-character hex value with too few
+    # distinct characters, which the policy must reject even when the generator is secure.
+    samples = Random(0)
+    for _ in range(200):
+        assert strong_token(urlsafe_b64encode(samples.randbytes(32)).decode("ascii").rstrip("="))
+        assert strong_token(samples.randbytes(16).hex())
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")

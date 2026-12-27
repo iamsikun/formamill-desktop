@@ -30,13 +30,15 @@ class StorageError(DesignError):
     pass
 
 
-def _connect(path, *, create=False):
+def _connect(path, *, create=False, preview=False):
     path = Path(path).resolve()
     try:
         if not create and not path.is_file():
             raise StorageError(f"Missing project file: {path.name}")
-        uri = f"{path.as_uri()}?mode={'rwc' if create else 'rw'}"
-        db = sqlite3.connect(uri, uri=True, timeout=3, isolation_level=None)
+        mode = "ro" if preview else "rwc" if create else "rw"
+        uri = f"{path.as_uri()}?mode={mode}"
+        # A busy project may be skipped during a Start refresh. Normal opens still allow SQLite recovery.
+        db = sqlite3.connect(uri, uri=True, timeout=0 if preview else 3, isolation_level=None)
     except sqlite3.Error as exc:
         if create:
             raise StorageError(f"Cannot write project: {path.name} (check that the folder can be written to)") from exc
@@ -102,7 +104,13 @@ def save(path, p, *, expected_revision, autosave=False):
 
 
 def load(path, *, recovery=False):
-    with closing(_connect(path)) as db:
+    p, compiled = load_compiled(path, recovery=recovery)
+    return p, compiled["revision"]
+
+
+def load_compiled(path, *, recovery=False, preview=False):
+    """Return both the integrity-checked snapshot and the compilation used to validate it."""
+    with closing(_connect(path, preview=preview)) as db:
         try:
             _schema(db)
             name = "autosave" if recovery else "saved"
@@ -119,10 +127,10 @@ def load(path, *, recovery=False):
             p = json.loads(row[0])
             if digest(p) != head[0]:
                 raise StorageError("Stored revision failed its integrity check.")
-            compile_project(p)
+            compiled = compile_project(p)
         except (sqlite3.Error, json.JSONDecodeError, KeyError, TypeError) as exc:
             raise StorageError("Project storage is corrupt. Restore a known copy.") from exc
-    return p, head[0]
+    return p, compiled
 
 
 def check_resources(project, base):

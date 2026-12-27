@@ -65,7 +65,7 @@ def check_windows(snapshot, connected_diagnostic):
         return
     os_info = snapshot["os"]
     # Collect Windows 10 diagnostics too. The Windows 11 acceptance check stays in verify_s14.
-    assert os_info["ProductType"] == 1 and int(os_info["BuildNumber"]) >= 10240, "Windows 10 or later required."
+    assert os_info["ProductType"] == 1 and int(os_info["BuildNumber"]) >= 17763, "Windows 10 1809 or later required."
     assert snapshot["processors"] and all(cpu["Architecture"] == 9 for cpu in snapshot["processors"]), "x64 OS required."
     if connected_diagnostic:
         return None

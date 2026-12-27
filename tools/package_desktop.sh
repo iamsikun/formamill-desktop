@@ -34,7 +34,7 @@ elif [ "$mode" = windows ]; then
     # The official FreeCAD 1.1.4 portable archive, unpacked unmodified into engine\ (tools/stage_windows_engine.py).
     [ -n "${FORMAMILL_ENGINE_7Z:-}" ] || { printf '%s\n' "Set FORMAMILL_ENGINE_7Z to FreeCAD_1.1.4-Windows-x86_64-py311.7z." >&2; exit 2; }
     base="$stage"
-    cp desktop/packaging/Launch-FormaMill.cmd desktop/packaging/Run-Windows-Verification.cmd "$base/"
+    cp desktop/packaging/Launch-FormaMill.cmd desktop/packaging/Launch-Low-Space.cmd desktop/packaging/Run-Windows-Verification.cmd "$base/"
     cp desktop/packaging/Try-FormaMill.cmd "$base/"
     platform=x86_64-pc-windows-msvc
 else
@@ -67,11 +67,17 @@ if [ "$mode" = windows ]; then
 else
     uv pip install --target "$base/site" --python-version 3.11 --python-platform "$platform" -r "$req"
 fi
+# The worker uses FreeCAD's embedded Python. Drop build-host launchers with absolute shebangs.
+rm -f "$base/site/.lock"
+if [ -d "$base/site/bin" ]; then
+    find "$base/site/bin" -maxdepth 1 -type f -delete
+    rmdir "$base/site/bin"
+fi
 cp docs/operator-manual.md "$stage/START-HERE.txt"
 rm -rf "$stage/FormaMill User Manual"
 cp -R docs/manual "$stage/FormaMill User Manual"
-contact="${FORMAMILL_SOURCE_CONTACT:-$(git config user.email || true)}"
-uv run --frozen python -m tools.release_metadata "$mode" "$stage" --contact "$contact"
+contact="${FORMAMILL_SOURCE_CONTACT:-https://github.com/iamsikun/formamill-desktop/issues}"
+uv run --frozen python -m tools.release_metadata "$mode" "$stage" --contact "$contact" "${@:3}"
 if [ "$mode" = windows ]; then
     uv run --frozen python -m tools.stage_windows_engine "$FORMAMILL_ENGINE_7Z" "$stage"
 fi

@@ -82,15 +82,12 @@ class LayoutProcess(QtCore.QObject):
 
     def __init__(self, parent, revision, project, worker):
         super().__init__(parent)
-        import json, os, tempfile
+        import os
         from ...domain import encode
         from ...agent_credentials import secret_names
         self.revision = revision
-        self.folder = tempfile.mkdtemp(prefix="formamill-layout-")
-        self.source = os.path.join(self.folder, "project.json")
-        self.target = os.path.join(self.folder, "layout.json")
-        with open(self.source, "w", encoding="utf-8") as stream:
-            stream.write(encode(project))
+        self.request = encode(project).encode("utf-8")
+        self.cancelled = False
         self.process = QtCore.QProcess(self)
         root = str(Path(__file__).resolve().parents[3])
         self.process.setWorkingDirectory(root)
@@ -100,27 +97,38 @@ class LayoutProcess(QtCore.QObject):
         site = os.environ.get("FORMAMILL_SITE")
         env.insert("PYTHONPATH", (site + os.pathsep if site else "") + root)
         self.process.setProcessEnvironment(env)
+        self.process.started.connect(self._send)
+        self.process.errorOccurred.connect(self._error)
         self.process.finished.connect(self._finished)
         self.worker = worker
         Qt.QApplication.instance().aboutToQuit.connect(self.cancel)
 
     def start(self):
-        self.process.start(self.worker, ["-m", "formamill.ui.layout_worker", self.source, self.target])
+        self.process.start(self.worker, ["-m", "formamill.ui.layout_worker"])
+
+    def _send(self):
+        self.process.write(self.request)
+        self.request = None
+        self.process.closeWriteChannel()
+
+    def _error(self, error):
+        if error == QtCore.QProcess.ProcessError.FailedToStart:
+            self._finished(1)  # Qt does not emit finished when the executable never started.
 
     def _finished(self, code, _status=None):
-        import json, shutil
+        import json
         layout = None
         try:
-            if code == 0:
-                with open(self.target, encoding="utf-8") as stream:
-                    layout = json.load(stream)
-        except (OSError, ValueError):
-            layout = None
-        shutil.rmtree(self.folder, ignore_errors=True)
-        if layout is not None:
+            if code == 0 and not self.cancelled:
+                layout = json.loads(bytes(self.process.readAllStandardOutput()))
+        except ValueError:
+            pass
+        if not self.cancelled:
             self.done.emit(self.revision, layout)
+        self.deleteLater()
 
     def cancel(self):
+        self.cancelled = True
         try:
             if self.process.state() != QtCore.QProcess.NotRunning:
                 self.process.kill()
@@ -146,7 +154,6 @@ class MakeController(QtCore.QObject):
         shell.set_panel("left", "quote", self.left)
         self.timer = QtCore.QTimer(self, interval=1000)
         self.timer.timeout.connect(self._poll_outputs)
-        self.timer.start()
         self._output_states = None
         self.layouts = {}             # revision -> nesting layout
         self.task = None
@@ -166,12 +173,18 @@ class MakeController(QtCore.QObject):
             self._cancel_task()
             try:
                 self.task = LayoutProcess(self, revision, ctx.project(), self.shell.actions._worker())
-            except ValueError:            # no worker interpreter (a stock FreeCAD without the venv): use a thread
-                self.task = LayoutTask(self, revision, ctx.project(), compiled)
-                self.task.finished.connect(self.task.deleteLater)
+            except ValueError:            # no worker interpreter (a stock FreeCAD without the venv)
+                self._thread_layout(revision, ctx, compiled)
+                return None
             self.task.done.connect(self._layout_ready)
             self.task.start()
         return None
+
+    def _thread_layout(self, revision, ctx, compiled):
+        self.task = LayoutTask(self, revision, ctx.project(), compiled)
+        self.task.finished.connect(self.task.deleteLater)
+        self.task.done.connect(self._layout_ready)
+        self.task.start()
 
     def _cancel_task(self):
         task, self.task = self.task, None
@@ -179,9 +192,18 @@ class MakeController(QtCore.QObject):
             task.cancel()
 
     def _layout_ready(self, revision, layout):
-        self.layouts = {revision: layout, **{k: v for k, v in list(self.layouts.items())[-3:]}}
-        if self.task is not None and self.task.revision == revision:
-            self.task = None
+        if self.task is not self.sender():
+            return
+        self.task = None
+        if layout is None:
+            ctx = self.shell.context
+            compiled = ctx.compiled()
+            if compiled and compiled["revision"] == revision:
+                self._thread_layout(revision, ctx, compiled)
+            return
+        self.layouts[revision] = layout
+        if len(self.layouts) > 4:
+            del self.layouts[next(iter(self.layouts))]
         self.refresh()
 
     def cut_list(self):
@@ -197,11 +219,15 @@ class MakeController(QtCore.QObject):
 
     def refresh(self):
         if self.shell.stage not in ("make", "quote"):
+            self.timer.stop()
             return
-        self.left.refresh()
+        if not self.timer.isActive():
+            self.timer.start()
+        data = self.cut_list() if self.shell.context.compiled() is not None else None
+        self.left.refresh(data)
         self.right.refresh()
         if self.shell.stage == "make":
-            self.page.refresh()
+            self.page.refresh(data)
         else:
             self.quote.refresh()
 
@@ -261,7 +287,7 @@ class MakeLeft(Qt.QScrollArea):
         self.layout_.setSpacing(0)
         self.setWidget(self.body)
 
-    def refresh(self):
+    def refresh(self, data=None):
         clear(self.layout_)
         shell = self.c.shell
         p = shell.context.project()
@@ -297,7 +323,8 @@ class MakeLeft(Qt.QScrollArea):
         stock.body.addLayout(grid)
         stock.body.addWidget(label(ui_text("make.stock.hint"), "hint", wrap=True))
         self.layout_.addWidget(stock)
-        data = self.c.cut_list()
+        if data is None:
+            data = self.c.cut_list()
         materials = Section(ui_text("make.materials"))
         if data["pending"]:
             materials.body.addWidget(label(ui_text("cut.calculating"), "hint"))
@@ -350,7 +377,7 @@ class MakePage(Qt.QWidget):
         if key == "sheets":
             self._build_sheets()
 
-    def refresh(self):
+    def refresh(self, data=None):
         shell = self.c.shell
         p = shell.context.project()
         if p is None:
@@ -358,7 +385,8 @@ class MakePage(Qt.QWidget):
         lang = language_code()
         for key in self.tabs.buttons:
             self.tabs.set_text(key, ui_text(f"make.tab.{key}"))
-        data = self.c.cut_list()
+        if data is None:
+            data = self.c.cut_list()
         self.summary.setText(data["title"])
         self.table.setUpdatesEnabled(False)
         self.table.clear()
@@ -399,7 +427,6 @@ class MakePage(Qt.QWidget):
         self.table.setUpdatesEnabled(True)
         # Sheets are drawn when the Sheets tab is opened (or a part is found): 216 drawings take seconds.
         self.layout_data = data["layout"]
-        self.sheets_built = None
         if self.stack.currentIndex() == 1:
             self._build_sheets()
         self.find_hint.setText(ui_text("make.find"))

@@ -1,6 +1,7 @@
 """Compute the reference nesting of a project in the worker process (used by the Make stage for large projects).
 
     python -m formamill.ui.layout_worker <project.json> <layout.json>
+    python -m formamill.ui.layout_worker  # UTF-8 stdin and stdout for the desktop
 """
 import json
 import sys
@@ -10,7 +11,12 @@ from .make import layout_for
 
 
 def main(argv=None):
-    source, target = (argv or sys.argv[1:])[:2]
+    args = sys.argv[1:] if argv is None else argv
+    if not args:
+        project = json.load(sys.stdin.buffer)
+        sys.stdout.buffer.write(encode(layout_for(project, compile_project(project))).encode("utf-8"))
+        return
+    source, target = args[:2]
     with open(source, encoding="utf-8") as stream:
         project = json.load(stream)
     layout = layout_for(project, compile_project(project))

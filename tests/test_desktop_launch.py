@@ -240,3 +240,21 @@ def test_windows_package_ships_the_shortcut_script():
     assert 'cp desktop/packaging/make-shortcuts.ps1 "$root/desktop/packaging/"' in package
     script = (ROOT / "desktop" / "packaging" / "make-shortcuts.ps1").read_bytes()
     assert script.isascii(), "Windows PowerShell 5.1 reads a BOM-less script as ANSI"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses cmd.exe and Windows path resolution")
+def test_low_space_uses_sibling_storage_and_leaves_shortcuts_alone(tmp_path):
+    release = tmp_path / "移动盘 (FM)" / "FM"
+    normal = _windows_release_until_start(release)
+    launcher = Path(shutil.copy(ROOT / "desktop" / "packaging" / "Launch-Low-Space.cmd", release))
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    with normal.open("a", encoding="ascii") as probe:
+        probe.write("echo TEMP=%TEMP%\necho OUTPUTS=%FORMAMILL_OUTPUT_DIR%\necho LOW=%FORMAMILL_LOW_SPACE%\n")
+    result = _run_cmd(launcher, FORMAMILL_SHORTCUT_FOLDERS=str(desktop),
+                      FORMAMILL_PREFERENCES_DIR=str(tmp_path / "profile"))
+    assert result.returncode == 0 and "STARTED" in result.stdout and "LOW=1" in result.stdout
+    data = release.parent / "FormaMill-Data"
+    for key, name in (("TEMP", "Temp"), ("OUTPUTS", "Outputs")):
+        assert f"{key}={data / name}" in result.stdout and (data / name).is_dir()
+    assert not any(desktop.iterdir()) and not (release / "root" / "shortcuts-created").exists()

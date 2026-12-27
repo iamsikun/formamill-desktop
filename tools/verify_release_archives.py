@@ -1,4 +1,4 @@
-"""Verify both preview archives and their pinned upstream companions."""
+"""Verify the desktop preview or portable archives, their runtime files and pinned FreeCAD engines."""
 import argparse
 from contextlib import contextmanager
 from hashlib import file_digest, sha256
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import struct
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -15,6 +16,11 @@ from tools.stage_render_runtime import VERSIONS as RENDER_DEPS, keep
 
 ARCHIVES = {"macOS-arm64": "FormaMill-0.1.0-macOS-arm64-preview.dmg",
             "Windows-x64": "FormaMill-0.1.0-Windows-x64-preview.zip"}
+PORTABLE = {key: name.replace("-preview.", "-portable.") for key, name in ARCHIVES.items()}
+PORTABLE_INPUTS = {
+    "macOS-arm64": "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0",
+    "Windows-x64": windows_engine.ARCHIVE_SHA256,
+}
 # FreeCAD 1.1.4 is bundled unmodified inside FormaMill.app on macOS. Its signature seal (CodeResources) is
 # pinned: together with `codesign --verify --deep --strict` it proves every engine file is the upstream one.
 BUNDLED_ENGINE = "FormaMill.app/Contents/Helpers/FreeCAD.app"
@@ -51,16 +57,17 @@ class Folder:
 @contextmanager
 def mounted(image):
     mount = tempfile.mkdtemp(prefix="formamill-verify-")
-    subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint", mount,
-                    str(image)], check=True)
     try:
-        yield Folder(mount)
-    finally:
-        subprocess.run(["hdiutil", "detach", "-quiet", mount], check=False)
+        subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint", mount,
+                        str(image)], check=True)
         try:
+            yield Folder(mount)
+        finally:
+            if subprocess.run(["hdiutil", "detach", "-quiet", mount]).returncode:
+                subprocess.run(["hdiutil", "detach", "-quiet", "-force", mount], check=True)
+    finally:
+        if os.path.isdir(mount) and not os.path.ismount(mount):
             os.rmdir(mount)
-        except OSError:
-            pass
 
 
 def hygiene(archive, *, allow_dirty=False, commit=None):
@@ -93,12 +100,38 @@ def windows_engine_tree(archive):
     return windows_engine.tree_digest(entries)
 
 
-def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None):
-    path = base / ARCHIVES[platform]
+def verify_windows_modules(archive):
+    """Check the target of every native wheel, including DLLs without Python ABI tags."""
+    modules = []
+    for name in archive.namelist():
+        if not name.startswith("site/"):
+            continue
+        assert not name.lower().endswith((".so", ".dylib")), f"non-Windows library: {name}"
+        if name.lower().endswith((".pyd", ".dll")):
+            with archive.open(name) as stream:
+                header = stream.read(65536)
+            assert header.startswith(b"MZ") and len(header) >= 64, f"invalid Windows module: {name}"
+            offset = struct.unpack_from("<I", header, 0x3C)[0]
+            assert header[offset:offset+6] == b"PE\0\0\x64\x86", f"expected x64 PE module: {name}"
+            modules.append(name)
+    assert any(name.endswith(".cp311-win_amd64.pyd") for name in modules), "missing Python 3.11 Windows extensions"
+
+
+def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, portable=False):
+    if not __debug__:
+        raise RuntimeError("Archive checks require Python assertions.")
+    path = base / (PORTABLE if portable else ARCHIVES)[platform]
     with (mounted(path) if path.suffix == ".dmg" else ZipFile(path)) as archive:
         paths = set(archive.namelist())
         assert not any(x.startswith("raw/") or "fixtures/private/" in x for x in paths)
         info = hygiene(archive, allow_dirty=allow_dirty, commit=commit)
+        if portable:
+            assert info["distribution"] == "portable"
+            assert "portable package" in archive.read("SOURCE-OFFER.txt").decode("utf-8")
+            assert not any(name.lower().endswith((".dmg", ".msi", ".7z")) for name in paths), \
+                "unexpected installer in portable package"
+            binaries = json.loads(archive.read("metadata/upstream-inventory.json"))["upstream_binaries"]
+            assert [b["sha256"] for b in binaries] == [PORTABLE_INPUTS[platform]]
         for name, digest in ENGINES[platform].items():
             with archive.open(name) as stream:
                 assert file_digest(stream, "sha256").hexdigest() == digest
@@ -120,6 +153,10 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None):
         assert root + "root/docs/rendering.md" in paths
         assert root + "root/formamill/render_phrases.py" in paths
         assert {root + "root/docs/licenses/OIDN-" + f for f in ("LICENSE.txt", "THIRD-PARTY.txt")} <= paths
+        if portable:
+            for local in ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/OIDN-LICENSE.txt",
+                          "docs/licenses/OIDN-THIRD-PARTY.txt"):
+                assert archive.read(root + "root/" + local) == (repo / local).read_bytes(), local
         render = Path(__file__).resolve().parents[1] / "formamill" / "render"
         for original in [*render.glob("*.py"), *(render / "assets").glob("*")]:
             if original.is_file():
@@ -150,7 +187,13 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None):
                     assert file_digest(stream, "sha256").hexdigest() == item["sha256"], name
             assert {"Launch-FormaMill.cmd", "Run-Windows-Verification.cmd", "root/tools/offline_workflow.FCMacro",
                     "root/desktop/packaging/make-shortcuts.ps1", "root/desktop/FormaMill/assets/formamill.ico"} <= paths
-            assert any(x.endswith(".cp311-win_amd64.pyd") for x in paths)
+            verify_windows_modules(archive)
+            if portable:
+                assert len(archive.namelist()) == len({name.casefold() for name in paths}), "duplicate Windows path"
+                assert {"Launch-Low-Space.cmd", "engine/bin/freecad.exe", "engine/bin/python.exe",
+                        "site/numpy-2.3.5.dist-info/METADATA"} <= paths
+                assert versions["numpy"] == "2.3.5", "portable Windows NumPy CPU compatibility pin changed"
+                assert max(map(len, paths)) <= 210, "paths too long for a short Windows install folder"
             assert not any(x.lower().startswith("freecad-") and x.lower().endswith(".exe") for x in paths), \
                 "the Windows archive still ships a FreeCAD installer"
             tree = windows_engine_tree(archive)
@@ -181,6 +224,7 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
+    parser.add_argument("--portable", action="store_true", help="Verify the portable build instead of the preview")
     parser.add_argument("--assistant", action="store_true", help="Require the Design Assistant and bundled MCP resources")
     parser.add_argument("--allow-dirty", action="store_true", help="Accept a development build from uncommitted code")
     parser.add_argument("--commit", help="Require archives built from exactly this commit")
@@ -188,8 +232,9 @@ def main():
                         help="Verify only this archive (repeatable); the macOS image needs a Mac")
     args = parser.parse_args()
     result = [verify(args.release, platform, assistant=args.assistant, allow_dirty=args.allow_dirty,
-                     commit=args.commit) for platform in args.platform or ENGINES]
-    (args.release / "archive-readback.json").write_text(json.dumps(result, indent=2)+"\n")
+                     commit=args.commit, portable=args.portable) for platform in args.platform or ENGINES]
+    name = "portable-readback.json" if args.portable else "archive-readback.json"
+    (args.release / name).write_text(json.dumps(result, indent=2)+"\n")
     print(json.dumps(result, indent=2))
 
 

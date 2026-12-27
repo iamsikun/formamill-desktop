@@ -1,29 +1,41 @@
 @echo off
-setlocal
+setlocal EnableExtensions DisableDelayedExpansion
 title FormaMill
 set "ROOT=%~dp0root"
 set "FORMAMILL_SITE=%~dp0site"
+set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONNOUSERSITE=1"
-rem The release carries FreeCAD 1.1.4 portable, unmodified, in engine\ next to this file. An explicit
-rem FORMAMILL_FREECAD_PATH still wins; an installed FreeCAD 1.1 is the fallback for development folders.
-if not defined FORMAMILL_FREECAD_PATH if exist "%~dp0engine\bin\python.exe" set "FORMAMILL_FREECAD_PATH=%~dp0engine"
+set "PYTHONHOME="
+set "PYTHONPATH="
+rem Keep an explicit override for developers. A portable copy never needs Program Files.
+if not defined FORMAMILL_FREECAD_PATH if exist "%~dp0engine\" set "FORMAMILL_FREECAD_PATH=%~dp0engine"
 if not defined FORMAMILL_FREECAD_PATH (
   for %%D in ("%ProgramFiles%\FreeCAD 1.1" "%ProgramFiles%\FreeCAD 1.1.4") do (
-    if exist "%%~D\bin\python.exe" set "FORMAMILL_FREECAD_PATH=%%~D"
+    if exist "%%~D\bin\python.exe" if exist "%%~D\bin\FreeCAD.exe" set "FORMAMILL_FREECAD_PATH=%%~D"
+    if exist "%%~D\bin\python.exe" if exist "%%~D\FreeCAD.exe" set "FORMAMILL_FREECAD_PATH=%%~D"
   )
 )
-set "FM_EXE=%FORMAMILL_FREECAD_PATH%\FreeCAD.exe"
-if not exist "%FM_EXE%" set "FM_EXE=%FORMAMILL_FREECAD_PATH%\bin\FreeCAD.exe"
-if not exist "%FM_EXE%" (
-  echo FormaMill cannot find its CAD engine, the "engine" folder next to this file.
-  echo Right-click the FormaMill zip, choose Extract All, and start FormaMill from the extracted folder.
+if not defined FORMAMILL_FREECAD_PATH set "FORMAMILL_FREECAD_PATH=%~dp0engine"
+set "FORMAMILL_WORKER=%FORMAMILL_FREECAD_PATH%\bin\python.exe"
+set "FM_EXE=%FORMAMILL_FREECAD_PATH%\bin\FreeCAD.exe"
+if not exist "%FM_EXE%" set "FM_EXE=%FORMAMILL_FREECAD_PATH%\FreeCAD.exe"
+set "FM_MISSING="
+if not exist "%FORMAMILL_WORKER%" set "FM_MISSING=1"
+if not exist "%FM_EXE%" set "FM_MISSING=1"
+if defined FM_MISSING (
+  echo FormaMill cannot find the complete FreeCAD engine.
+  echo Right-click the ZIP, choose Extract All and use a short folder such as D:\FM.
   pause
   exit /b 1
 )
-set "FORMAMILL_WORKER=%FORMAMILL_FREECAD_PATH%\bin\python.exe"
 if not defined FORMAMILL_PREFERENCES_DIR set "FORMAMILL_PREFERENCES_DIR=%LOCALAPPDATA%\FormaMill"
 set "FM_PREF=%FORMAMILL_PREFERENCES_DIR%"
-if not exist "%FM_PREF%" mkdir "%FM_PREF%"
+if not exist "%FM_PREF%\" mkdir "%FM_PREF%"
+if not exist "%FM_PREF%\" (
+  echo Cannot create the FormaMill preferences folder. Check permissions and free space.
+  pause
+  exit /b 1
+)
 set "FM_BRAND=%ROOT%\desktop\FormaMill\assets"
 rem First start from a newly extracted folder: add FormaMill to the desktop and Start menu, once. The marker lives in
 rem this release, so a new version re-points the shortcuts and a deleted shortcut stays deleted. Test runs skip it.

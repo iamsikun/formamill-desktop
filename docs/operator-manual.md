@@ -1,19 +1,19 @@
-# FormaMill desktop preview — start here
+# FormaMill · 便携试用版 / Portable preview
 
-The FormaMill User Manual is an HTML page in English and Chinese (中文). Open it in any web browser:
+**先用示例工程试用，请勿将输出直接用于机床。** Use the sample for review only. Never send output directly to machinery.
 
-- In a release: `FormaMill User Manual/index.html`, next to FormaMill.
-- In the source: `docs/manual/index.html`.
+- **Windows 10 / 11 x64**　请完整解压到可写的短路径，例如 `E:\FM`。C 盘空间少时，解压到其他盘，双击 `Launch-Low-Space.cmd`。普通启动用 `Launch-FormaMill.cmd`。请保留整个目录。Windows 10 至少需要 1809，实机兼容性待验证。
+- **Apple 芯片 Mac**　将 FormaMill 拖入“应用程序”，推出磁盘映像，再从“应用程序”打开。此试用版未公证。遇到安全拦截请停止，保留系统防护。
+- **试一试**　选择“简体中文”和 mm，点“开始使用” → “示例工程”。将练习文件另存到程序目录以外，再打开确认。
 
-## Install
+## Open the preview
 
-- On macOS (Apple Silicon), open the DMG and drag FormaMill into Applications.
-  The first time, right-click FormaMill, choose Open and confirm.
-- Windows 11 (x64): extract the whole ZIP to a short local folder you can write to, such as `C:\FormaMill`, then
-  double-click `Launch-FormaMill.cmd`. The CAD engine is in the `engine` folder; nothing to install, no administrator
-  rights. The first launch adds a FormaMill shortcut to the desktop and the Start menu.
+- **Windows 10 (1809+) or 11 x64**　Extract the whole ZIP to a short writable path such as `E:\FM`. With limited space on C, use another drive and run `Launch-Low-Space.cmd` from the extracted folder. For regular local use run `Launch-FormaMill.cmd`. Keep all folders together. Windows 10 still needs hardware testing.
+- **Apple silicon Mac**　Drag FormaMill to Applications, eject the disk image and open the app from Applications. This preview is not notarized. If blocked, stop and keep protections enabled.
+- **Try it**　Choose English and mm, then Start → Sample project. Save outside the app folder and reopen your copy.
 
-Then follow Chapter 3 of the manual, a 30-minute tutorial that touches every stage.
+FreeCAD is included. Quit before ejecting a USB drive. Keep your projects and FormaMill-Data when updating.
+See https://github.com/iamsikun/formamill-desktop for setup and the illustrated bilingual manual in `FormaMill User Manual/index.html` for the tutorial.
 
 ## Product photography
 

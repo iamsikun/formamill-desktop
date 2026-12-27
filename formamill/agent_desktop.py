@@ -10,7 +10,7 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -203,12 +203,14 @@ class Outputs:
                     if task["state"] in {"running", "canceling"}:
                         task["state"] = "unknown"
                     task["native"], task["process"] = None, None
+                    # Removable volumes can have a different drive letter on the next launch.
+                    task["destination"] = str(receipt.parent)
                     self.tasks[task["operation"]] = task
                     for item in task["artifacts"]:
                         path = receipt.parent / ("render" if task["action"] == "render" else "") / item["name"]
                         if path.resolve().is_relative_to(receipt.parent) and path.is_file():
                             self.artifacts[item["artifact"]] = (task, path, item["mime_type"], item["sha256"])
-                except (OSError, KeyError, ValueError):
+                except (OSError, KeyError, ValueError, TypeError):
                     continue
 
     def _persist(self, task):
@@ -244,8 +246,12 @@ class Outputs:
 
     def start(self, action, owner, doc, project, binding, compiled, *, recipe=None, artwork=None,
               sample=None, temporary=False):
-        if sum(task["state"] == "running" for task in self.tasks.values()) >= 2:
+        limit = 1 if os.environ.get("FORMAMILL_LOW_SPACE") == "1" else 2
+        if sum(task["state"] in {"running", "canceling"} for task in self.tasks.values()) >= limit:
             raise ToolError("WORKER_BUSY", "Wait for a current output or cancel it.", True)
+        if action == "render" and compiled["revision"] != binding["revision"]:
+            raise ToolError("STALE_DOCUMENT", "The project changed before rendering.")
+        exe = self.worker()
         oid = uuid4().hex
         if temporary:
             if action != "render" or owner != "desktop" or recipe["quality"] != "preview":
@@ -255,32 +261,41 @@ class Outputs:
         else:
             folder = self.folder / oid
             folder.mkdir(parents=True, mode=0o700)
-        if action == "export_job":
-            exe = self.worker()
-            snapshot = folder / "project.FCStd"
-            doc.saveCopy(str(snapshot))
-            inp = folder / "project.json"
-            inp.write_text(encode(project), encoding="utf-8")
-            output = folder / "reference-job.zip"
-            args = ["-m", "formamill.job", str(inp), str(output), "--native", str(snapshot)]
-        else:
-            exe = self.worker()
-            if compiled["revision"] != binding["revision"]:
-                raise ToolError("STALE_DOCUMENT", "The project changed before rendering.")
-            inp = folder / "bom.json"
-            inp.write_text(encode(compiled), encoding="utf-8")
-            config = folder / "settings.json"
-            config.write_text(encode(recipe), encoding="utf-8")
-            output = folder / "render"
-            args = ["-m", "formamill.render", str(inp), str(output), "--settings", str(config)]
-            for name, image in (("artwork", artwork), ("sample", sample)):
-                if image is None:
-                    continue
-                if owner != "desktop" or not image.is_file() or image.stat().st_size > 24 * 1024 * 1024:
-                    raise ToolError("INVALID_INPUT", "Choose a local image up to 24 MiB.")
-                snapshot = folder / name
-                shutil.copyfile(image, snapshot)
-                args.extend(["--" + name, str(snapshot)])
+        # Keep inputs and partial outputs on the same drive until validation. The parent cleans
+        # them up even on cancellation, when a killed worker cannot remove its own files.
+        scratch = TemporaryDirectory(dir=folder, prefix="work-", ignore_cleanup_errors=True)
+        work = Path(scratch.name)
+        try:
+            if action == "export_job":
+                snapshot = work / "project.FCStd"
+                doc.saveCopy(str(snapshot))
+                inp = work / "project.json"
+                inp.write_text(encode(project), encoding="utf-8")
+                output = work / "reference-job.zip"
+                args = ["-m", "formamill.job", str(inp), str(output), "--native", str(snapshot)]
+            else:
+                inp = work / "bom.json"
+                inp.write_text(encode(compiled), encoding="utf-8")
+                config = work / "settings.json"
+                config.write_text(encode(recipe), encoding="utf-8")
+                output = work / "render"
+                args = ["-m", "formamill.render", str(inp), str(output), "--settings", str(config)]
+                for name, image in (("artwork", artwork), ("sample", sample)):
+                    if image is None:
+                        continue
+                    if owner != "desktop" or not image.is_file() or image.stat().st_size > 24 * 1024 * 1024:
+                        raise ToolError("INVALID_INPUT", "Choose a local image up to 24 MiB.")
+                    # The studio reuses custom images for a later edit or retry.
+                    snapshot = folder / name
+                    shutil.copyfile(image, snapshot)
+                    args.extend(["--" + name, str(snapshot)])
+        except Exception:
+            scratch.cleanup()
+            if temporary:
+                directory.cleanup()
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
         process = QtCore.QProcess(self.parent)
         process.setWorkingDirectory(str(PACKAGE))
         env = QtCore.QProcessEnvironment.systemEnvironment()
@@ -304,7 +319,14 @@ class Outputs:
         if temporary:
             self._previews[oid] = directory
             task["temporary"] = True
-        self._persist(task)
+        try:
+            self._persist(task)
+        except OSError:
+            del self.tasks[oid]
+            process.deleteLater()
+            scratch.cleanup()
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
 
         def finish(code, _status=None):
             if task["process"] is None:
@@ -341,23 +363,30 @@ class Outputs:
                                     files.append((path, media))
                         if manifest["revision"] != task["revision"]:
                             raise ValueError("Output revision mismatch.")
-                        task["artifacts"] = [self._record(task, path, media) for path, media in files]
                         if files:
+                            output.replace(folder / output.name)
+                            task["artifacts"] = [self._record(task, folder / path.relative_to(work), media)
+                                                 for path, media in files]
                             task["state"] = "ready"
                 else:
                     task["state"] = "canceled"
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError, BadZipFile):
                 task["state"] = "failed"
                 task["artifacts"] = []
             finally:
+                scratch.cleanup()
                 task["process"] = None
                 process.deleteLater()
-                self._persist(task)
+                try:
+                    self._persist(task)
+                except OSError:
+                    task["state"] = "failed"
                 if task.get("release"):
                     self.release_preview(oid)
 
         process.finished.connect(finish)
-        process.errorOccurred.connect(lambda _: finish(1))
+        # For a crash or cancellation wait for finished, after the worker has released its files.
+        process.errorOccurred.connect(lambda error: finish(1) if error == QtCore.QProcess.ProcessError.FailedToStart else None)
         process.start(str(exe), args)
         return self.public(task)
 
@@ -408,6 +437,7 @@ class Outputs:
 
 def create_service(window, actions):
     profile = profile_path() / "design-assistant"
-    outputs = Outputs(window, actions._worker, profile / "artifacts")
+    destination = os.environ.get("FORMAMILL_OUTPUT_DIR")
+    outputs = Outputs(window, actions._worker, Path(destination).resolve() if destination else profile / "artifacts")
     service = Service(NativeHost(actions.portable), Journal(profile / "operations.sqlite"), outputs=outputs)
     return service, profile

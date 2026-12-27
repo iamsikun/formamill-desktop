@@ -8,10 +8,11 @@ import subprocess
 VERSION = "0.1.0"
 INSTALLERS = {
     "macos": ("Mitsuba 3.9.1",
-              "FormaMill.app/Contents/Helpers/FreeCAD.app (unmodified copy from FreeCAD-1.1.4-macOS-arm64.dmg)"),
+              "FormaMill.app/Contents/Helpers/FreeCAD.app (unmodified copy from FreeCAD_1.1.4-macOS-arm64-py311.dmg)"),
     "windows": ("Mitsuba 3.9.1",
                 "the engine folder (unmodified copy of FreeCAD_1.1.4-Windows-x86_64-py311.7z)"),
 }
+PORTABLE_ENGINES = {mode: engine for mode, (_, engine) in INSTALLERS.items()}
 
 
 def git(*args):
@@ -27,25 +28,30 @@ def build_info():
     }
 
 
-def source_offer(mode, info, contact):
+def source_offer(mode, info, contact, *, portable=False):
     renderer, freecad = INSTALLERS[mode]
     commit = info["source_commit"] + ("" if info["tree_clean"] else " (with uncommitted changes)")
     return Path("docs/SOURCE-OFFER.md").read_text(encoding="utf-8").format(
-        version=VERSION, renderer=renderer, freecad_installer=freecad, contact=contact, commit=commit)
+        version=VERSION, renderer=renderer, freecad_installer=freecad, contact=contact, commit=commit,
+        distribution="portable package" if portable else "package")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=INSTALLERS)
     parser.add_argument("stage", type=Path)
+    parser.add_argument("--portable", action="store_true")
     parser.add_argument("--contact", required=True, help="Where recipients ask for source (email or URL)")
     args = parser.parse_args()
     if not args.contact.strip():
         parser.error("A source-offer contact is required.")
     info = build_info()
+    if args.portable:
+        info["distribution"] = "portable"
     (args.stage / "metadata").mkdir(parents=True, exist_ok=True)
     (args.stage / "metadata" / "build-info.json").write_text(json.dumps(info, indent=2) + "\n")
-    (args.stage / "SOURCE-OFFER.txt").write_text(source_offer(args.mode, info, args.contact.strip()), encoding="utf-8")
+    (args.stage / "SOURCE-OFFER.txt").write_text(
+        source_offer(args.mode, info, args.contact.strip(), portable=args.portable), encoding="utf-8")
 
 
 if __name__ == "__main__":

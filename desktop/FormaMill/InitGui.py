@@ -6,11 +6,9 @@ import FreeCAD as App
 
 
 if App.ConfigGet("Application") == "FormaMill":
-    # The embedded interpreter must leave the signed Mac app resources intact.
-    if sys.platform == "darwin":
-        sys.dont_write_bytecode = True
-    # The packaged preview opens the sample directly. The engine's start
-    # page is still available from Help for recent files and preferences.
+    # Leave signed Mac resources and removable Windows drives intact. FreeCAD can ignore PYTHON* variables.
+    sys.dont_write_bytecode = True
+    # The packaged app has its own Start page.
     start = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Start")
     start.SetBool("ShowOnStartup", False)
     start.SetBool("FirstStart2024", False)

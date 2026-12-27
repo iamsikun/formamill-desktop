@@ -4,10 +4,11 @@ from __future__ import annotations
 import argparse
 import csv
 from decimal import Decimal
-from hashlib import sha256
+from hashlib import file_digest
 import io
 import json
 from pathlib import Path
+from shutil import copyfileobj
 import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote
@@ -93,29 +94,41 @@ def compare_geometry(entities, row, ops):
         a, b = d["x_min"]-allowance, d["y_min"]-allowance
         w, h = row[name][:2]
         _path(item, f"FM_{name.upper()}_OUTLINE", _rect(a,b,a+w,b+h))
-        assert item[1][1000] == [pid, name+"_outline"]
+        assert item[1][1001] == ["FORMAMILL"] and item[1][1000] == [pid, name+"_outline"]
         assert list(map(mm_um, item[1][1040])) == [w, h]
     for op in ops:
         item = next(stream)
         kind, g = item
-        face, typ = op["face"], op["type"]
-        layer = f"FM_{face.upper()}_{typ.upper()}"
+        face, typ = op.get("face"), op.get("type")
         assert g[1001] == ["FORMAMILL"]
-        assert g[1000][:3] == [op["operation_id"], typ, face]
-        assert mm_um(g[1040][0]) == op["depth"]
+        assert g[1000][:3] == [op["operation_id"], str(typ), str(face)]
+        assert mm_um(g[1040][0]) == (op["depth"] if type(op.get("depth")) is int else 0)
+        if errors := op["validation_errors"]:
+            layer = "FM_REVIEW_INVALID_OPERATION"
+            assert g[8] == [layer] and g[1000][3:] == ["INVALID:" + error for error in errors]
+            label_kind, label = next(stream)
+            assert label_kind == "TEXT" and label[8] == [layer]
+            assert label[1] == [f"NOT MACHINABLE {op['operation_id']}: {', '.join(errors)}"]
+            at, size = op.get("at"), op.get("size")
+            if not (isinstance(at, list) and len(at) == 2 and isinstance(size, list)
+                    and len(size) in (1, 2) and all(type(v) is int for v in at + size)):
+                assert kind == "POINT" and mm_um(g[10][0]) == mm_um(g[20][0]) == 0
+                continue
+        else:
+            layer = f"FM_{face.upper()}_{typ.upper()}"
         assert g[8] == [layer]
-        if typ in ("pocket", "mill_path"):
+        if not errors and typ in ("pocket", "mill_path"):
             _path(item, layer, op["path"], typ == "pocket" or op["closed"])
             if typ == "mill_path":
                 assert mm_um(g[1040][1]) == op["tool_diameter"]
                 assert g[1000][3:] == ["side=" + op.get("side", "on")]
-        elif typ == "kerf_slots":
+        elif not errors and typ == "kerf_slots":
             for i in range(op["count"]):
                 low = op["start"] + i*op["pitch"]
                 high = low + op["width"]
                 path = _rect(0,low,x,high) if op["axis"] == "x" else _rect(low,0,high,y)
                 _path(next(stream) if i else item, layer, path)
-        elif face in ("x_min", "x_max", "y_min", "y_max"):
+        elif not errors and face in ("x_min", "x_max", "y_min", "y_max"):
             a, b = op["at"]
             depth = op["depth"]
             expected = {"x_min": [0,a,depth,a], "x_max": [x,a,x-depth,a],
@@ -157,10 +170,12 @@ def verify(path, *, qa=None):
         p, c = load("project.json"), load("bom.json")
         rev = manifest["revision"]
         assert digest(c) == digest(compile_project(p)), "BOM differs from the project snapshot"
+        assert digest(p) == rev and manifest["compiler_version"] == c["compiler_version"]
         assert len(set(archive.namelist())) == len(archive.namelist())
         assert set(manifest["files"]) | {"manifest.json"} == set(archive.namelist())
         for name, file_hash in manifest["files"].items():
-            assert sha256(archive.read(name)).hexdigest() == file_hash, name
+            with archive.open(name) as member:
+                assert file_digest(member, "sha256").hexdigest() == file_hash, name
         assert all(manifest[key] is False for key in ("machine_ready", "production_eligible"))
         assert manifest["status"] == "reference" and c["revision"] == rev
         for name in ("operations.json", "purchasing.json", "nesting.json", "validation-report.json",
@@ -183,16 +198,13 @@ def verify(path, *, qa=None):
         assert sorted(row["part_id"] for row in index["board_files"]) == sorted(parts)
         for entry in index["board_files"]:
             row = parts[entry["part_id"]]
+            assert entry["mirrored"] == row["mirrored"] and entry["hand"] == row["hand"]
             expected = [opid for opid in row["operation_ids"] if not ops[opid]["validation_errors"]]
             assert entry["drawn_operations"] == expected
             invalid = [key for key in row["operation_ids"] if ops[key]["validation_errors"]]
             assert entry["flagged_invalid_operations"] == invalid
             entities = read_dxf(archive.read(entry["file"]))
-            flagged = [g for _, g in entities if g[8] == ["FM_REVIEW_INVALID_OPERATION"]]
-            assert len(flagged) == 2 * len(invalid)
-            assert [g[1000][0] for g in flagged[::2]] == invalid
-            compare_geometry([e for e in entities if e[1][8] != ["FM_REVIEW_INVALID_OPERATION"]],
-                             row, [ops[opid] for opid in expected])
+            compare_geometry(entities, row, [ops[opid] for opid in row["operation_ids"]])
         n = verify_nesting(c, load("nesting.json"))
         native = "project.FCStd" in manifest["files"]
         with TemporaryDirectory() as scratch:
@@ -200,12 +212,15 @@ def verify(path, *, qa=None):
             output = Path(qa) if qa else folder
             output.mkdir(parents=True, exist_ok=True)
             if native:
-                file = folder / "project.FCStd"
-                file.write_bytes(archive.read("project.FCStd"))
-                assert read_native_project(file) == (p, rev)
+                with archive.open("project.FCStd") as snapshot:
+                    assert read_native_project(snapshot) == (p, rev)
             for name in ("drawings", "labels", "quote"):
                 file = output / f"{name}.pdf"
-                file.write_bytes(archive.read(f"{name}.pdf"))
+                assert file.name in manifest["files"]
+                if not qa and name != "labels":
+                    continue  # Already hashed. Only the label decoder needs a file on disk.
+                with archive.open(file.name) as member, file.open("wb") as destination:
+                    copyfileobj(member, destination)
                 if name == "labels":
                     expected = sorted((manifest["project_id"], rev, pid) for pid in parts)
                     assert sorted(_decode_labels(file, output)) == expected

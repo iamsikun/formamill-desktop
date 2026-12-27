@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import argparse
 import csv
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 import ezdxf
 
@@ -36,8 +36,27 @@ def sha(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def _json(path, obj):
-    path.write_text(encode(obj) + "\n", encoding="utf-8")
+def _add_file(archive, name, path, *, compression=ZIP_DEFLATED):
+    """Hash the same chunks that go into the job. ZipInfo defaults to a fixed 1980 timestamp."""
+    entry = ZipInfo(name)
+    entry.compress_type = compression
+    digest = sha256()
+    with path.open("rb") as source:
+        before = os.fstat(source.fileno())
+        entry.file_size = before.st_size
+        with archive.open(entry, "w") as destination:
+            while chunk := source.read(256 * 1024):
+                destination.write(chunk)
+                digest.update(chunk)
+        after = os.fstat(source.fileno())
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise ValueError(f"{name} changed during export.")
+    return digest.hexdigest()
+
+
+def _add_bytes(archive, name, data):
+    archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+    return sha256(data).hexdigest()
 
 
 def parts_csv(path, parts):
@@ -92,15 +111,13 @@ def _dxf_kerf_slots(space, op, part, layer):
 
 
 def dxf_board(path, part, operations):
-    previous = ezdxf.options.write_fixed_meta_data_for_testing
-    ezdxf.options.write_fixed_meta_data_for_testing = True  # reproducible packages: no wall-clock timestamps
-    try:
-        return _dxf_board(path, part, operations)
-    finally:
-        ezdxf.options.write_fixed_meta_data_for_testing = previous
+    """Write one standalone DXF with the same bytes as the corresponding review job member."""
+    data, drawn, flagged = _dxf_board(part, operations)
+    Path(path).write_bytes(data)
+    return drawn, flagged
 
 
-def _dxf_board(path, part, operations):
+def _board_document(part, operations):
     doc = ezdxf.new("R2010", units=4)
     doc.header["$MEASUREMENT"] = 1
     doc.appids.new(APP_ID)
@@ -168,8 +185,20 @@ def _dxf_board(path, part, operations):
             flagged.append(op["operation_id"])
         else:
             drawn.append(op["operation_id"])
-    doc.saveas(path)
-    return drawn, flagged
+    return doc, drawn, flagged
+
+
+def _dxf_board(part, operations):
+    # ezdxf records timestamps at both creation and serialization.
+    previous = ezdxf.options.write_fixed_meta_data_for_testing
+    ezdxf.options.write_fixed_meta_data_for_testing = True
+    try:
+        doc, drawn, flagged = _board_document(part, operations)
+        stream = StringIO()
+        doc.write(stream)
+    finally:
+        ezdxf.options.write_fixed_meta_data_for_testing = previous
+    return doc.encode(stream.getvalue()), drawn, flagged
 
 
 def build(p, output, *, native=None, rates=None, catalog=None, remnants=()):
@@ -177,10 +206,9 @@ def build(p, output, *, native=None, rates=None, catalog=None, remnants=()):
     layout (``router-nesting.json``, independently verified) and ``cutting-diagrams.pdf``; ``catalog`` and
     ``remnants`` feed its sheet sizes and remnant-first stock."""
     result = compile_project(p)
-    if native:
-        native_project, native_revision = read_native_project(native)
-        if native_project != p or native_revision != result["revision"]:
-            raise ValueError("Native project revision differs from the requested job.")
+    output = Path(output)
+    if native and output.exists() and output.samefile(native):
+        raise ValueError("Choose a job output separate from the native project.")
     parts = make_parts(result)
     if not parts:
         raise ValueError("No draft manufacturing boards are selected.")
@@ -198,60 +226,70 @@ def build(p, output, *, native=None, rates=None, catalog=None, remnants=()):
         router["independent_verification"] = verify_router(result, router, catalog, remnants)
         warnings += [{"code": "PART_UNPLACED", "subject": row["part_id"], "layout": "router"}
                      for row in router["unplaced"]]
-    output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="formamill-job-", dir=output.parent) as temp:
         base = Path(temp)
-        (base / "reference-dxf").mkdir()
-        _json(base / "project.json", p)
-        _json(base / "bom.json", result)
-        _json(base / "operations.json", {"revision": result["revision"], "unit": "um", "operations": operations})
-        _json(base / "purchasing.json", {"revision": result["revision"], "items": result["purchasing"]})
-        _json(base / "nesting.json", layout)
-        if router is not None:
-            _json(base / "router-nesting.json", router)
-            if router["sheets"]:
-                cutting_diagrams(base / "cutting-diagrams.pdf", result, router)
-        _json(base / "quote.json", quotation)
-        _json(base / "validation-report.json", {
-            "revision": result["revision"], "production_eligible": False, "machine_ready": False,
-            "issues": warnings, "completeness_summary": result["completeness"],
-            "completeness": [{"part_id": r["part_id"], **r["completeness"]} for r in parts if r.get("completeness")],
-            "classified_items": result["classified_items"],
-        })
-        parts_csv(base / "parts.csv", parts)
-        drawings(base / "drawings.pdf", {**result, "parts": [r for r in result["parts"] if r["in_draft_scope"]]})
-        labels(base / "labels.pdf", result, parts)
-        quote_pdf(base / "quote.pdf", result, quotation)
-        dxf_rows = []
-        for index, row in enumerate(parts, 1):
-            path = base / "reference-dxf" / f"part-{index:04}.dxf"
-            drawn, flagged = dxf_board(path, row, [ops[oid] for oid in row["operation_ids"]])
-            dxf_rows.append({"file": path.relative_to(base).as_posix(), "part_id": row["part_id"],
-                             "hand": row["hand"], "mirrored": row["mirrored"],
-                             "drawn_operations": drawn, "flagged_invalid_operations": flagged})
-        _json(base / "reference-dxf" / "index.json", {
-            "revision": result["revision"], "unit": "mm", "version": "AC1024", "reference_only": True,
-            "basis": "Finished outline, core outline (before banding) and blank outline; front +Z; every board frame "
-                     "is right-handed (mirrored boards are re-expressed, hand column says which); back operations "
-                     "displayed from same XY coordinates; invalid operations on FM_REVIEW_INVALID_OPERATION only. "
-                     "No controller mapping.",
-            "board_files": dxf_rows,
-        })
-        if native:
-            shutil.copyfile(native, base / "project.FCStd")
-        entries = sorted(path for path in base.rglob("*") if path.is_file())
-        manifest = {"schema_version": 1, "project_id": result["project_id"], "revision": result["revision"],
-                    "rules_version": result["rules_version"], "compiler_version": result["compiler_version"],
-                    "manufacturing_digest": result["manufacturing_digest"], "exporter": EXPORTER, "status": "reference",
-                    "unit": "um", "production_eligible": False, "machine_ready": False, "machine_profile": None,
-                    "part_ids": sorted(pids), "files": {path.relative_to(base).as_posix(): sha(path) for path in entries}}
-        _json(base / "manifest.json", manifest)
         archive = base / "package.tmp"
-        with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zf:
-            for path in [*entries, base / "manifest.json"]:
-                entry = ZipInfo(path.relative_to(base).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-                zf.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
+        files = {}
+        with ZipFile(archive, "w") as zf:
+            def add_json(name, obj):
+                files[name] = _add_bytes(zf, name, (encode(obj) + "\n").encode("utf-8"))
+
+            def generate(name, writer, *args):
+                # Only CSV and PDF generators need a filesystem path, one at a time.
+                path = base / name
+                writer(path, *args)
+                files[name] = _add_file(zf, name, path)
+                path.unlink()
+
+            if native:
+                # FCStd is already a ZIP. Validate the exact snapshot we packed, even if the source is replaced.
+                files["project.FCStd"] = _add_file(zf, "project.FCStd", Path(native), compression=ZIP_STORED)
+                with zf.open("project.FCStd") as snapshot:
+                    if read_native_project(snapshot) != (p, result["revision"]):
+                        raise ValueError("Native project revision differs from the requested job.")
+            add_json("project.json", p)
+            add_json("bom.json", result)
+            add_json("operations.json", {"revision": result["revision"], "unit": "um", "operations": operations})
+            add_json("purchasing.json", {"revision": result["revision"], "items": result["purchasing"]})
+            add_json("nesting.json", layout)
+            if router is not None:
+                add_json("router-nesting.json", router)
+                if router["sheets"]:
+                    generate("cutting-diagrams.pdf", cutting_diagrams, result, router)
+            add_json("quote.json", quotation)
+            add_json("validation-report.json", {
+                "revision": result["revision"], "production_eligible": False, "machine_ready": False,
+                "issues": warnings, "completeness_summary": result["completeness"],
+                "completeness": [{"part_id": r["part_id"], **r["completeness"]} for r in parts if r.get("completeness")],
+                "classified_items": result["classified_items"],
+            })
+            generate("parts.csv", parts_csv, parts)
+            generate("drawings.pdf", drawings, {**result, "parts": [r for r in result["parts"] if r["in_draft_scope"]]})
+            generate("labels.pdf", labels, result, parts)
+            generate("quote.pdf", quote_pdf, result, quotation)
+            dxf_rows = []
+            for index, row in enumerate(parts, 1):
+                name = f"reference-dxf/part-{index:04}.dxf"
+                data, drawn, flagged = _dxf_board(row, [ops[oid] for oid in row["operation_ids"]])
+                files[name] = _add_bytes(zf, name, data)
+                dxf_rows.append({"file": name, "part_id": row["part_id"], "hand": row["hand"],
+                                 "mirrored": row["mirrored"], "drawn_operations": drawn,
+                                 "flagged_invalid_operations": flagged})
+            add_json("reference-dxf/index.json", {
+                "revision": result["revision"], "unit": "mm", "version": "AC1024", "reference_only": True,
+                "basis": "Finished outline, core outline (before banding) and blank outline; front +Z; every board frame "
+                         "is right-handed (mirrored boards are re-expressed, hand column says which); back operations "
+                         "displayed from same XY coordinates; invalid operations on FM_REVIEW_INVALID_OPERATION only. "
+                         "No controller mapping.",
+                "board_files": dxf_rows,
+            })
+            manifest = {"schema_version": 1, "project_id": result["project_id"], "revision": result["revision"],
+                        "rules_version": result["rules_version"], "compiler_version": result["compiler_version"],
+                        "manufacturing_digest": result["manufacturing_digest"], "exporter": EXPORTER, "status": "reference",
+                        "unit": "um", "production_eligible": False, "machine_ready": False, "machine_profile": None,
+                        "part_ids": sorted(pids), "files": files}
+            _add_bytes(zf, "manifest.json", (encode(manifest) + "\n").encode("utf-8"))
         os.replace(archive, output)
     return manifest
 
