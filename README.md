@@ -1,10 +1,10 @@
 # FormaMill 家具设计
 
-简体中文 · [English](README.en.md) · [下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) · [遇到问题](#help) · [连接设计助手](#llm)
+简体中文 · [English](README.en.md) · [下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3) · [遇到问题](#help) · [连接设计助手](#llm)
 
 用 FormaMill 画柜子、改尺寸、看效果图、导出参考清单。第一次可以从一个 **600 毫米** 宽的示例柜开始。软件自带 FreeCAD，下载后可以离线练习，无需注册、编程或设置 AI。
 
-**便携试用版 · v0.1.0-preview2**　仅供设计和复核，请勿将导出文件直接用于机床。
+**便携试用版 · Windows v0.1.0-preview3 · Mac v0.1.0-preview2**　仅供设计和复核，请勿将导出文件直接用于机床。
 
 **[C 盘空间少或已拿到移动硬盘](#usb)** · [选择下载](#choose) · [已经打开软件，试做一个柜子](#sample)
 
@@ -28,15 +28,15 @@ https://github.com/iamsikun/formamill-desktop
 
 | 你的电脑 | 只需下载一个文件 | 接下来 |
 | --- | --- | --- |
-| Windows 10 或 11，C 盘空间少 | [下载 Windows 便携版 ZIP · 约 821 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [用 D 盘或移动硬盘](#usb) |
-| Windows 10 或 11，本机空间充足 | [下载同一个 Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [在本机打开](#windows) |
+| Windows 10 或 11，C 盘空间少 | [下载 Windows 便携版 ZIP · 约 273 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/FormaMill-0.1.0-Windows-x64-portable.zip) | [用 D 盘或移动硬盘](#usb) |
+| Windows 10 或 11，本机空间充足 | [下载同一个 Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/FormaMill-0.1.0-Windows-x64-portable.zip) | [在本机打开](#windows) |
 | Mac，配备 Apple 芯片 | [下载 Mac 版 DMG · 约 834 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [在 Mac 上打开](#mac) |
 
 **Windows**　按 **Windows 键 + I**，点 **系统 → 关于（系统信息）**。看“系统类型”，需要 **64 位操作系统、基于 x64 的处理器**。Windows 10 还要看“Windows 规格”里的“版本”，至少 **1809**，22H2 也可以试。按 **Windows 键 + E**，点 **此电脑**，每个盘下面会显示可用空间。
 
 **Mac**　需要 macOS 13 或更新版本。点左上角 ** → 关于本机**，看“芯片”是否写着 Apple M 系列。此版本不适用于 Intel Mac、32 位 Windows 或 Windows ARM。
 
-本次在 Apple 芯片 Mac mini 上实测。Windows 便携包已做文件和依赖检查，**尚未在 Windows 10 或 11 实机运行**。请先试示例。下载请认准 `iamsikun/formamill-desktop`。绿色 **Code** 按钮和 **Source code** 提供开发源码。遇到系统安全拦截，请[先停下来核对](#help)。
+Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 11 电脑上通过自动测试，包括修改、保存、导出和渲染，**尚未在 Windows 10 或老电脑上运行过**。请先试示例。下载请认准 `iamsikun/formamill-desktop`。绿色 **Code** 按钮和 **Source code** 提供开发源码。遇到系统安全拦截，请[先停下来核对](#help)。
 
 <a id="usb"></a>
 
@@ -44,9 +44,9 @@ https://github.com/iamsikun/formamill-desktop
 
 **已经有人帮你准备好移动硬盘了？** 插上它，找到 `FM` 文件夹，直接从第 3 步开始。盘符可能会变，下面用 `E:` 举例。
 
-1. **准备空间。** 建议选至少有 **5 GB 可用空间** 的 NTFS 盘，工程另留空间。普通 U 盘可能需要更多空间，请勿格式化。可以在另一台 Windows 电脑上下载和解压，再把移动硬盘带到旧电脑。只有一台电脑时，下载时选 **另存为**，直接存到空间充足的盘。
+1. **准备空间。** 建议选至少有 **2 GB 可用空间** 的 NTFS 盘，工程另留空间。普通 U 盘可能需要更多空间，请勿格式化。可以在另一台 Windows 电脑上下载和解压，再把移动硬盘带到旧电脑。只有一台电脑时，下载时选 **另存为**，直接存到空间充足的盘。
 2. **解压整个文件。** 右键点下载的 `FormaMill-0.1.0-Windows-x64-portable.zip` → **全部解压缩…**，目标填 `E:\FM`，把 `E:` 换成实际盘符。等解压结束。如果在另一台电脑上准备，安全弹出后再接到旧电脑。
-3. **打开软件。** 打开解压好的 `FM` 文件夹，双击 **`Launch-Low-Space.cmd`**。有的电脑只显示 **Launch-Low-Space**。等到出现 **示例工程**，就可以[开始练习](#sample)了。
+3. **打开软件。** 打开解压好的 `FM` 文件夹，双击 **`Launch-Low-Space.cmd`**。有的电脑只显示 **Launch-Low-Space**。第一次打开时，黑色窗口会显示 **Compressing the app folder to save space**，意思是正在压缩程序文件夹来节省空间。可能要等几分钟，请不要关闭窗口，完成后软件会自动打开。等到出现 **示例工程**，就可以[开始练习](#sample)了。
 4. **下次仍用这个文件打开。** 这个方式不会创建桌面快捷方式。先保存并退出软件，再安全弹出移动硬盘。
 
 确认能重新打开练习文件后，可删除下载的 ZIP，保留解压好的整个文件夹。
@@ -57,7 +57,9 @@ https://github.com/iamsikun/formamill-desktop
 
 ## 在 Windows 本机打开
 
-先留出 **5 GB** 空间。右键点 Windows ZIP → **全部解压缩…**，选一个可写的空文件夹，例如 `D:\FM`。解压完成后进入文件夹，双击 **`Launch-FormaMill.cmd`**。首次启动会尝试添加桌面和开始菜单快捷方式。以后也可以双击原文件启动。[去打开示例工程](#sample)
+先留出 **2 GB** 空间。右键点 Windows ZIP → **全部解压缩…**，选一个可写的空文件夹，例如 `D:\FM`。解压完成后进入文件夹，双击 **`Launch-FormaMill.cmd`**。首次启动会尝试添加桌面和开始菜单快捷方式。以后也可以双击原文件启动。[去打开示例工程](#sample)
+
+解压后的软件约占 630 MB。如果想在 NTFS 盘上减到约 290 MB，请改用 **`Launch-Low-Space.cmd`** 打开，做法见[上面的第 3 步](#usb)。确认能重新打开练习文件后，可以删除 ZIP。
 
 <a id="mac"></a>
 
@@ -92,11 +94,13 @@ https://github.com/iamsikun/formamill-desktop
 
 | 看到的情况 | 先做这一步 |
 | --- | --- |
-| 下载很慢、找不到文件 | 打开[本次发布页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)，展开 **Assets**。Windows 选文件名结尾是 `Windows-x64-portable.zip` 的文件，Mac 选 `macOS-arm64-portable.dmg`。 |
+| 下载很慢、找不到文件 | 打开 [Windows 版](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3)或 [Mac 版](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)的发布页，展开 **Assets**。Windows 选文件名结尾是 `Windows-x64-portable.zip` 的文件，Mac 选 `macOS-arm64-portable.dmg`。 |
 | 只有 `Install-FormaMill.cmd` 或 `FormaMill-Windows-x64.zip` | 这是旧版的文件。旧安装程序从移动硬盘运行也会占用系统盘。请用上面的便携版，保留旧工程。 |
 | 找不到启动文件，或提示缺少 FreeCAD | 确认已经解压整个 ZIP。启动文件旁边应有 `engine`、`root`、`site` 文件夹。请勿从压缩包内直接运行或单独移动启动文件。 |
+| 一直显示 `Compressing the app folder to save space` | 第一次打开时这是正常的，软件正在压缩文件夹。请保持窗口打开，等软件出现。老电脑可能要等几分钟。 |
+| 显示 `FormaMill needs Windows 10 version 1809 or later` | 这台电脑的 Windows 版本太旧。请先运行 Windows 更新再试，或换一台电脑。 |
 | 提示空间不足或无法创建文件夹 | 检查解压目标盘是否可写、空间是否够。可以换一个空文件夹重新解压。不要删除原图纸。 |
-| 系统拦截、文件损坏或校验失败 | 先停止。请可信的技术人员核对[下载来源](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)和[校验值](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt)。不要关闭安全防护。 |
+| 系统拦截、文件损坏或校验失败 | 先停止。请可信的技术人员核对下载来源和校验值：[Windows 版](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3)（[SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/SHA256SUMS.txt)）、[Mac 版](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)（[SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt)）。不要关闭安全防护。 |
 | 找不到右边的尺寸栏 | 点顶部 **设计**，再单击柜子。仍然找不到时，点 **设置 → 重置工作区**。 |
 | 显示“保存失败” | 保持工程打开。点顶部工程名 → **另存为…**，换到有空间、可写的位置，用新文件名保存。 |
 
@@ -108,6 +112,7 @@ https://github.com/iamsikun/formamill-desktop
 - **离线使用**　联网电脑下载对应的一个文件即可。Windows 可直接把整个解压好的文件夹带走。第一次练习无需下载模型或另装 FreeCAD。
 - **更新**　先备份工程，退出软件。Windows 将新版本解压到新文件夹，保留同级的 `FormaMill-Data`。确认旧工程能打开再移除旧程序。Mac 请先备份旧版应用。
 - **卸载**　退出后移除对应的程序文件夹或 Mac 应用，以及不用的旧快捷方式。保留自己的工程和导出成果。设置、助手记录和另存的凭据会保留。
+- **专业 CAD 工具**　为了节省空间，Windows 版去掉了 FreeCAD 自带的一些工具：受力分析（FEM）、数控刀路（CAM）、建筑建模（BIM）、OpenSCAD、机器人（Robot）、逆向工程和插件管理器。FormaMill 的柜体设计、导出和渲染不需要它们。如果要用，请另外安装 [FreeCAD](https://www.freecad.org/downloads.php)。
 - **图文手册**　Windows 在解压目录、Mac 在磁盘映像中打开 `FormaMill User Manual/index.html`。可以从第 3 章开始。安装方法请以本页为准。
 
 </details>

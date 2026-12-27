@@ -1,29 +1,29 @@
-# FormaMill portable preview 2
+# FormaMill portable previews
 
-[中文使用说明](../README.md) · [English setup](../README.en.md) · [Release files](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)
+[中文使用说明](../README.md) · [English setup](../README.en.md) · [Windows release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3) · [Mac release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)
 
-Both downloads were built from [4028908](https://github.com/iamsikun/formamill-desktop/commit/4028908161b320fc16ea407383b07027e0935c4d).
+The Windows download is Preview 3, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview3). The Mac download is Preview 2, built from [4028908](https://github.com/iamsikun/formamill-desktop/commit/4028908161b320fc16ea407383b07027e0935c4d).
 Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
-Use the **SHA256SUMS.txt attached to Preview 2** to check these files. The installer and checksums in the repository root belong to Preview 1.
+Use the **SHA256SUMS.txt attached to each release** to check its file. The installer and checksums in the repository root belong to Preview 1.
 
 ## Space and compatibility
 
 | Package | Download | Unpacked | Test coverage |
 | --- | ---: | ---: | --- |
-| Windows x64 | 861,229,319 bytes | 2.39 GiB plus filesystem overhead | Static checks only. Windows 10 version 1809 or later and Windows 11 are trial targets. |
-| Apple silicon Mac | 874,908,008 bytes | About 2.9 GiB for the app | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
+| Windows x64, Preview 3 | 286 MB | 631 MB in 4,410 files, or 290 MB once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
+| Apple silicon Mac, Preview 2 | 874,908,008 bytes | About 2.9 GiB for the app | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
 
 - Windows uses NumPy 2.3.5 to retain the older [CPU baseline](https://numpy.org/doc/stable/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features). See the [Qt 6.8 platform matrix](https://doc.qt.io/qt-6.8/supported-platforms.html) for the Windows version target. Other dependencies, graphics drivers and older CPUs can still affect compatibility.
-- A Windows extraction contains 40,303 files. Space on disk varies with the drive's allocation unit size. Budget 5 GB free on NTFS for the download and extraction, plus room for projects. Some USB drives need considerably more. Avoid reformatting drives that contain files.
+- Space on disk varies with the drive's allocation unit size. Budget 2 GB free for the Windows download and extraction, plus room for projects. Avoid reformatting drives that contain files.
 - `Launch-Low-Space.cmd` uses a sibling `FormaMill-Data` folder for worker temporary files and saved output. It limits concurrent outputs to one, requests one thread from OpenBLAS and OpenMP and suppresses shortcuts. The normal launcher uses the Windows profile for outputs. Use the same launcher to see previously generated files.
 - Keep projects outside the program directory. Windows still uses local profile storage for settings, history and credentials. Treat a removable drive with design files and exports as private.
 - The Mac wrapper is ad-hoc signed and unnotarized. The bundled FreeCAD app retains its upstream signature. The scalar renderer reads raw RGB and sample weights to avoid a JIT conversion in the signed Python process.
 
-## Smaller Windows build (not released yet)
+## How the Windows package got smaller
 
-`tools/slim_windows.py` reduces the Windows package after staging. Preview 2 above does not include this.
+`tools/slim_windows.py` reduces the Windows package after staging.
 
-| | Preview 2 | Reduced build |
+| | Preview 2 | Preview 3 |
 | --- | ---: | ---: |
 | ZIP | 861 MB | 286 MB |
 | Extracted | 2,567 MB in 40,305 files | 631 MB in 4,410 files |
@@ -37,11 +37,11 @@ Use the **SHA256SUMS.txt attached to Preview 2** to check these files. The insta
 
 Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a space and Chinese characters: the packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passes through `Launch-FormaMill.cmd` and through `Launch-Low-Space.cmd`, before and after the folder is compressed. The app ran without a visible desktop. Windows 10 and older graphics hardware are untested.
 
-## Verification on the Mac mini
+## Verification of Preview 2 on the Mac mini
 
 - 680 tests passed. Six Windows-only launcher tests and one test requiring a private SketchUp file were skipped.
 - Both archives matched all 102 Python source files, the lockfile digest and the same clean source commit. The build checks the assistant resources, rendering libraries, source offer and notices.
-- Windows verification covered ZIP integrity, a pinned tree of 35,582 engine files, 168 x64 native library and extension headers, and the launcher scripts. The longest relative path is 153 characters. The desktop still needs Windows testing.
+- Windows verification covered ZIP integrity, a pinned tree of 35,582 engine files, 168 x64 native library and extension headers, and the launcher scripts. The longest relative path is 153 characters.
 - The packaged Mac app opened the sample from the Start page, changed 600 mm to 650 mm, undid and redid the edit, saved a project in a path with Chinese characters, reopened it at 650 mm and produced a five-board reference ZIP and three rendered views. Its signature verified again after exit.
 
 ## Rebuild on macOS

@@ -2,13 +2,13 @@
 
 **先用示例工程试用，请勿将输出直接用于机床。** Use the sample for review only. Never send output directly to machinery.
 
-- **Windows 10 / 11 x64**　请完整解压到可写的短路径，例如 `E:\FM`。C 盘空间少时，解压到其他盘，双击 `Launch-Low-Space.cmd`。普通启动用 `Launch-FormaMill.cmd`。请保留整个目录。Windows 10 至少需要 1809，实机兼容性待验证。
+- **Windows 10 / 11 x64**　请完整解压到可写的短路径，例如 `E:\FM`。C 盘空间少时，解压到其他盘，双击 `Launch-Low-Space.cmd`。第一次会先压缩程序文件夹，可能要等几分钟，请不要关闭窗口。普通启动用 `Launch-FormaMill.cmd`。请保留整个目录。Windows 10 至少需要 1809，尚未在 Windows 10 实机验证。
 - **Apple 芯片 Mac**　将 FormaMill 拖入“应用程序”，推出磁盘映像，再从“应用程序”打开。此试用版未公证。遇到安全拦截请停止，保留系统防护。
 - **试一试**　选择“简体中文”和 mm，点“开始使用” → “示例工程”。将练习文件另存到程序目录以外，再打开确认。
 
 ## Open the preview
 
-- **Windows 10 (1809+) or 11 x64**　Extract the whole ZIP to a short writable path such as `E:\FM`. With limited space on C, use another drive and run `Launch-Low-Space.cmd` from the extracted folder. For regular local use run `Launch-FormaMill.cmd`. Keep all folders together. Windows 10 still needs hardware testing.
+- **Windows 10 (1809+) or 11 x64**　Extract the whole ZIP to a short writable path such as `E:\FM`. With limited space on C, use another drive and run `Launch-Low-Space.cmd` from the extracted folder. The first time it compresses the app folder, which can take several minutes. Leave the window open. For regular local use run `Launch-FormaMill.cmd`. Keep all folders together. Windows 10 still needs hardware testing.
 - **Apple silicon Mac**　Drag FormaMill to Applications, eject the disk image and open the app from Applications. This preview is not notarized. If blocked, stop and keep protections enabled.
 - **Try it**　Choose English and mm, then Start → Sample project. Save outside the app folder and reopen your copy.
 
