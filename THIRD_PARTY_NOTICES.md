@@ -4,7 +4,7 @@ The FormaMill source license applies to our source. The upstream programs and pa
 
 | Component | Pinned source | License and distribution |
 |---|---|---|
-| FreeCAD | [1.1.4, 4fd3bf320d9566a27e60069fc8387448aaa3a094](https://github.com/FreeCAD/FreeCAD/tree/4fd3bf320d9566a27e60069fc8387448aaa3a094) | LGPL family per upstream source and app package, with component notices in the upstream package. FormaMill uses unmodified Part/OCCT, transactions, FreeCAD file storage and the native viewport. The redistributed installer is covered by the same `SOURCE-OFFER.txt`. |
+| FreeCAD | [1.1.4, 4fd3bf320d9566a27e60069fc8387448aaa3a094](https://github.com/FreeCAD/FreeCAD/tree/4fd3bf320d9566a27e60069fc8387448aaa3a094) | LGPL family per upstream source and app package, with component notices in the upstream package. FormaMill uses unmodified Part/OCCT, transactions, FreeCAD file storage and the native viewport. The Windows package ships selected files of the upstream portable build, with unchanged native files and compiled Python modules. The redistributed installer is covered by the same `SOURCE-OFFER.txt`. |
 | OpenSKP | [1.5.0, c98561147ea502c6d4d53a257fa4581d0c6cde1d](https://github.com/iamahsanmehmood/openskp/tree/c98561147ea502c6d4d53a257fa4581d0c6cde1d) | MIT. Retain wheel dist-info licenses. |
 | Mitsuba 3 | [3.9.1](https://pypi.org/project/mitsuba/3.9.1/) | BSD-3-Clause. Retain the wheel license and accompanying third-party notices. The Windows desktop ships the RGB runtime subset with the CPU and CUDA variants. |
 | Dr.Jit | [1.5.0](https://pypi.org/project/drjit/1.5.0/) | BSD-3-Clause. Retain the wheel license. |

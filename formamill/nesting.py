@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from fractions import Fraction
+from heapq import heapify, heappop, heappush
+from itertools import groupby
 
 REFERENCE = {"id": "REF_SHEET_2440x1220", "classification": "reference",
              "width": 2_440_000, "height": 1_220_000, "trim": 5_000, "kerf": 3_200, "grain_axis": "x"}
@@ -109,22 +111,73 @@ def _pack(rows, usable, kerf, grain_axis, order, fit, split):
     return roots, unplaced
 
 
-def _largest_remnant(roots):
-    return max((leaf["rect"][2] * leaf["rect"][3] for root in roots for leaf in _free_leaves(root)), default=0)
+def _evaluate(runs, usable, kerf, fit, split, limit):
+    """The sheet count and largest remnant that ``_pack`` would reach, without building its cut trees.
+
+    ``runs`` groups consecutive parts with the same orientations, so each free leaf is scored once per group. A leaf's
+    path orders leaves exactly as ``_free_leaves`` visits them, which keeps the choice between equal scores the same.
+    Returns None as soon as the pass needs more than ``limit`` sheets."""
+    score = FITS[fit]
+    leaves, sheets = {}, 0          # path -> (width, height)
+    for sizes, count in runs:
+        heap = []
+
+        def offer(path, w, h):
+            for turn, (pw, ph, rotated) in enumerate(sizes):
+                dx, dy = w - pw, h - ph
+                if (dx == 0 or dx >= kerf) and (dy == 0 or dy >= kerf):
+                    yield score(w * h - pw * ph, dx, dy, rotated), path, turn
+
+        for path, (w, h) in leaves.items():
+            heap.extend(offer(path, w, h))
+        heapify(heap)
+        for _ in range(count):
+            while heap and heap[0][1] not in leaves:
+                heappop(heap)
+            if not heap:
+                root = (sheets,)
+                for entry in offer(root, *usable):
+                    heappush(heap, entry)
+                if not heap:
+                    break               # larger than an empty sheet, as is every other part of this group
+                sheets += 1
+                if limit is not None and sheets > limit:
+                    return None
+                leaves[root] = usable
+            _, path, turn = heappop(heap)
+            w, h = leaves.pop(path)
+            pw, ph, _ = sizes[turn]
+            dx, dy = w - pw, h - ph
+            x_first = {"longer_leftover": dx >= dy, "shorter_leftover": dx < dy, "x_first": True, "y_first": False}[split]
+            # The first cut leaves the outer remnant, the second one the remnant beside the part.
+            outer = (dx - kerf, h) if x_first else (w, dy - kerf)
+            inner = (pw, dy - kerf) if x_first else (dx - kerf, ph)
+            outer_cut, inner_cut = (dx, dy) if x_first else (dy, dx)
+            inside = path + (0,) if outer_cut else path
+            for cut, name, rect in ((inner_cut, inside + (1,), inner), (outer_cut, path + (1,), outer)):
+                if cut and cut - kerf:
+                    leaves[name] = rect
+                    for entry in offer(name, *rect):
+                        heappush(heap, entry)
+    return sheets, max((w * h for w, h in leaves.values()), default=0)
 
 
 def _best_pack(rows, usable, kerf, grain_axis):
     """Multi-start: every order x fit x split variant; keep the fewest unplaced, then fewest sheets, then the
-    largest reusable offcut. Ties keep the first variant, so the result is deterministic."""
+    largest reusable offcut. Ties keep the first variant, so the result is deterministic.
+
+    A part is unplaced only when it does not fit an empty sheet, so every variant leaves the same parts over."""
     best = None
     for order in ORDERS:
+        sizes = [tuple(_orientations(row, grain_axis)) for row in sorted(rows, key=ORDERS[order])]
+        runs = [(size, sum(1 for _ in group)) for size, group in groupby(sizes)]
         for fit in FITS:
             for split in SPLITS:
-                roots, unplaced = _pack(rows, usable, kerf, grain_axis, order, fit, split)
-                key = (len(unplaced), len(roots), -_largest_remnant(roots))
-                if best is None or key < best[0]:
-                    best = (key, roots, unplaced, {"order": order, "fit": fit, "split": split})
-    return best[1:]
+                result = _evaluate(runs, tuple(usable[2:]), kerf, fit, split, best and best[0][0])
+                if result is not None and (best is None or (result[0], -result[1]) < best[0]):
+                    best = ((result[0], -result[1]), {"order": order, "fit": fit, "split": split})
+    strategy = best[1]
+    return (*_pack(rows, usable, kerf, grain_axis, **strategy), strategy)
 
 
 def _profile(profile):

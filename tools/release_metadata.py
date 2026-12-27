@@ -12,6 +12,14 @@ INSTALLERS = {
     "windows": ("Mitsuba 3.9.1",
                 "the engine folder (unmodified copy of FreeCAD_1.1.4-Windows-x86_64-py311.7z)"),
 }
+# The offer for a Windows package that tools/slim_windows.py reduced. Keys are the wording it replaces.
+REDUCED_ENGINE = {
+    "redistributes the unmodified FreeCAD engine.":
+        "redistributes the part of the FreeCAD engine that FormaMill runs.",
+    INSTALLERS["windows"][1]:
+        "the engine folder (selected files of FreeCAD_1.1.4-Windows-x86_64-py311.7z; native files are unchanged, "
+        "Python modules are compiled, and metadata/slim-package.json lists what was kept)",
+}
 PORTABLE_ENGINES = {mode: engine for mode, (_, engine) in INSTALLERS.items()}
 
 
@@ -34,6 +42,14 @@ def source_offer(mode, info, contact, *, portable=False):
     return Path("docs/SOURCE-OFFER.md").read_text(encoding="utf-8").format(
         version=VERSION, renderer=renderer, freecad_installer=freecad, contact=contact, commit=commit,
         distribution="portable package" if portable else "package")
+
+
+def reduced_offer(text):
+    for full, reduced in REDUCED_ENGINE.items():
+        if text.count(full) != 1:
+            raise ValueError(f"The source offer no longer says: {full}")
+        text = text.replace(full, reduced)
+    return text
 
 
 def main():

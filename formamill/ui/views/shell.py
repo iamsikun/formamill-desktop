@@ -349,18 +349,19 @@ class MainShell(QtCore.QObject):
                 mdi.setViewMode(Qt.QMdiArea.SubWindowView)
             active = mdi.activeSubWindow()
             wanted = self.page_window if (self.stage in self.page_for_stage or self.stage == "start") else None
+            target = wanted if wanted is not None and wanted in mdi.subWindowList() else active
             for sub in mdi.subWindowList():
                 if sub is self.page_window and wanted is None and not sub.isVisible():
                     continue           # the stage page stays hidden while the stage shows the model
                 if not sub.windowFlags() & QtCore.Qt.FramelessWindowHint:
                     sub.setWindowFlags(QtCore.Qt.FramelessWindowHint)
-                if not sub.isMaximized():
-                    sub.showMaximized()
-            # Maximizing raises a sub-window; keep the one the stage shows on top.
-            target = wanted if wanted is not None and wanted in mdi.subWindowList() else active
-            if target is not None and mdi.activeSubWindow() is not target:
-                mdi.setActiveSubWindow(target)
             if target is not None:
+                # Only the window on show is maximized, as the area restores the others. Maximizing them all in turn
+                # activated each one, which scheduled the next layout pass: with two windows it never ended.
+                if mdi.activeSubWindow() is not target:
+                    mdi.setActiveSubWindow(target)
+                if not target.isMaximized():
+                    target.showMaximized()
                 target.raise_()
         for action in w.menuBar().actions():
             menu = action.menu()

@@ -32,6 +32,7 @@ PLIST
     platform=aarch64-apple-darwin
 elif [ "$mode" = windows ]; then
     # The official FreeCAD 1.1.4 portable archive, unpacked unmodified into engine\ (tools/stage_windows_engine.py).
+    # tools/package_portable.py then reduces it (tools/slim_windows.py).
     [ -n "${FORMAMILL_ENGINE_7Z:-}" ] || { printf '%s\n' "Set FORMAMILL_ENGINE_7Z to FreeCAD_1.1.4-Windows-x86_64-py311.7z." >&2; exit 2; }
     base="$stage"
     cp desktop/packaging/Launch-FormaMill.cmd desktop/packaging/Launch-Low-Space.cmd desktop/packaging/Run-Windows-Verification.cmd "$base/"
@@ -85,6 +86,10 @@ fi
 find "$stage" \( -name .DS_Store -o -name '._*' \) -delete
 if [ "$mode" = macos ]; then
     /usr/bin/xattr -cr "$stage"
+    # Nothing may be written into the signed app, so without bytecode every worker compiles its libraries again.
+    # Hash-based files stay valid whatever happens to file times.
+    uv run --no-project --python 3.11 python -I -m compileall -q -f -j 4 --invalidation-mode unchecked-hash -s "$base/site" "$base/site"
+    uv run --no-project --python 3.11 python -I -m compileall -q -f -j 4 --invalidation-mode checked-hash -s "$root" "$root/formamill"
     # Bundle the unmodified, Developer-ID-signed FreeCAD engine. It is copied after the attribute clean-up:
     # FreeCAD signs Contents/packages.txt through extended attributes, which must survive.
     if [ -n "${FORMAMILL_ENGINE_APP:-}" ]; then

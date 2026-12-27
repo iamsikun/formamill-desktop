@@ -4,21 +4,27 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 from itertools import product
+import re
 from urllib.parse import quote
 
-import qrcode
+from reportlab import rl_config
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.pdfgen.pathobject import PDFPathObject
 
 from .geometry import tessellate
+from .qr import matrix
 
 INK = colors.HexColor("#182732")
 MUTED = colors.HexColor("#4B626E")
 LINE = colors.HexColor("#CAD4D8")
 ACCENT = colors.HexColor("#236A71")
 PAPER = colors.HexColor("#F1F6F6")
+DARK = re.compile("1+")
+
+rl_config.useA85 = 0              # Text-encoding compressed pages is slow in Python and makes them a quarter larger.
 
 
 def mm(n):
@@ -219,19 +225,19 @@ def label_payload(compiled, row):
 
 
 def _qr(canvas, text, x, y, size):
-    code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=4)
-    code.add_data(text)
-    matrix = code.get_matrix()
-    cell = size / len(matrix)
+    symbol = matrix(text)
+    cell = size / len(symbol)
     canvas.setFillColor(colors.white)
     canvas.rect(x, y, size, size, stroke=0, fill=1)
+    canvas.saveState()
     canvas.setFillColor(colors.black)
-    path = canvas.beginPath()
-    for i, row in enumerate(matrix):
-        for j, pixel in enumerate(row):
-            if pixel:
-                path.rect(x + j * cell, y + (len(matrix) - i - 1) * cell, cell, cell)
-    canvas.drawPath(path, stroke=0, fill=1)
+    # Whole modules in the symbol's own grid, one rectangle per run of dark modules.
+    canvas.transform(cell, 0, 0, cell, x, y)
+    path = []
+    for row, modules in enumerate(reversed(symbol)):
+        path += [f"{run.start()} {row} {run.end() - run.start()} 1 re" for run in DARK.finditer(modules)]
+    canvas.drawPath(PDFPathObject(path), stroke=0, fill=1)
+    canvas.restoreState()
 
 
 def labels(path, compiled, selected):

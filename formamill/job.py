@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from functools import lru_cache
 from hashlib import file_digest, sha256
 from io import StringIO
 import json
@@ -13,6 +14,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 import ezdxf
+from ezdxf.lldxf.tagwriter import TagWriter
 
 from .domain import EDGE_FACES, PATH_OPS, compile_project, encode
 from .drawings import cutting_diagrams, drawings, labels, mm, quote_pdf
@@ -188,17 +190,42 @@ def _board_document(part, operations):
     return doc, drawn, flagged
 
 
+@lru_cache(maxsize=64)
+def _shared_sections(key):
+    """Text before and after ENTITIES, filled in by the first board with this key."""
+    return []
+
+
+def _dxf_text(doc):
+    """The text ``doc.write`` produces. Boards share every section but ENTITIES when their layers and handles match,
+    so write those tables once instead of once per board."""
+    doc.commit_pending_changes()
+    doc.update_all()
+    key = (doc.entitydb.next_handle(), tuple((x.dxf.handle, x.dxf.name, x.dxf.color) for x in doc.layers))
+
+    def export(*sections):
+        stream = StringIO()
+        writer = TagWriter(stream, write_handles=True, dxfversion=doc.dxfversion)
+        for section in sections:
+            section.export_dxf(writer)
+        return stream.getvalue()
+
+    shared = _shared_sections(key)
+    if not shared:
+        shared[:] = export(doc.header, doc.classes, doc.tables, doc.blocks), export(doc.objects) + "  0\nEOF\n"
+    return shared[0] + export(doc.entities) + shared[1]
+
+
 def _dxf_board(part, operations):
     # ezdxf records timestamps at both creation and serialization.
     previous = ezdxf.options.write_fixed_meta_data_for_testing
     ezdxf.options.write_fixed_meta_data_for_testing = True
     try:
         doc, drawn, flagged = _board_document(part, operations)
-        stream = StringIO()
-        doc.write(stream)
+        text = _dxf_text(doc)
     finally:
         ezdxf.options.write_fixed_meta_data_for_testing = previous
-    return doc.encode(stream.getvalue()), drawn, flagged
+    return doc.encode(text), drawn, flagged
 
 
 def build(p, output, *, native=None, rates=None, catalog=None, remnants=()):

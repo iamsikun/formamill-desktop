@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from tools import release_metadata, sbom
+from tools import release_metadata, sbom, slim_windows
 from tools.verify_release_archives import PORTABLE, PORTABLE_INPUTS, mounted, verify
 
 
@@ -17,7 +17,7 @@ def run(*command, cwd=None, **env):
     subprocess.run(command, check=True, cwd=cwd, env={**os.environ, "COPYFILE_DISABLE": "1", **env})
 
 
-def package(platform, source, destination, *, allow_dirty=False):
+def package(platform, source, destination, *, allow_dirty=False, full_engine=False):
     if not __debug__:
         raise RuntimeError("Archive checks require Python assertions.")
     info = release_metadata.build_info()
@@ -38,7 +38,9 @@ def package(platform, source, destination, *, allow_dirty=False):
         if platform == "Windows-x64":
             run(*build, "windows", stage, "--portable", FORMAMILL_ENGINE_7Z=str(source))
             sbom.build(stage / "site", stage / "metadata", binary=[source])
-            run("/usr/bin/zip", "-X", "-q", "-r", result, ".", cwd=stage)
+            if not full_engine:
+                slim_windows.slim_package(stage)
+            run("/usr/bin/zip", "-X", "-q", "-9", "-r", result, ".", cwd=stage)
         else:
             app = stage / "FormaMill.app"
             engine = app / "Contents/Helpers/FreeCAD.app"
@@ -68,8 +70,11 @@ def main():
     parser.add_argument("engine", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--allow-dirty", action="store_true", help="Stamp this as a local development preview")
+    parser.add_argument("--full-engine", action="store_true",
+                        help="Windows: ship all of FreeCAD, including FEM, CAM and BIM (six times the size)")
     args = parser.parse_args()
-    print(json.dumps(package(args.platform, args.engine, args.destination, allow_dirty=args.allow_dirty), indent=2))
+    print(json.dumps(package(args.platform, args.engine, args.destination, allow_dirty=args.allow_dirty,
+                             full_engine=args.full_engine), indent=2))
 
 
 if __name__ == "__main__":

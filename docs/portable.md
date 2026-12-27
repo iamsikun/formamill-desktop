@@ -19,6 +19,22 @@ Use the **SHA256SUMS.txt attached to Preview 2** to check these files. The insta
 - Keep projects outside the program directory. Windows still uses local profile storage for settings, history and credentials. Treat a removable drive with design files and exports as private.
 - The Mac wrapper is ad-hoc signed and unnotarized. The bundled FreeCAD app retains its upstream signature. The scalar renderer reads raw RGB and sample weights to avoid a JIT conversion in the signed Python process.
 
+## Smaller Windows build (not released yet)
+
+`tools/slim_windows.py` reduces the Windows package after staging. Preview 2 above does not include this.
+
+| | Preview 2 | Reduced build |
+| --- | ---: | ---: |
+| ZIP | 861 MB | ZIPSIZE |
+| Extracted | 2,567 MB in 40,305 files | SLIMSIZE |
+| Extracted, after `Launch-Low-Space.cmd` compresses the folder (NTFS) | not available | LZXSIZE |
+
+- The engine keeps the modelling core and these workbenches: Assembly, Draft, Import, Inspection, Material, Measure, Mesh, Part, Part Design, Points, Sketcher, Spreadsheet, Surface and TechDraw. FormaMill's own window uses no others.
+- CAD tools mode no longer offers FEM, CAM, BIM, OpenSCAD, Robot, Reverse Engineering, the Addon Manager or the web browser. The shaft-calculation wizard in Part Design needs the plotting library and is also gone. Macros that import matplotlib, SciPy, pandas or VTK need the full build: add `--full-engine` to the packaging command.
+- Every kept `.dll`, `.pyd` and `.exe` is byte-for-byte upstream. `metadata/slim-package.json` lists them with SHA-256 digests, and the release check compares each one and confirms that every DLL they load is in the package or part of Windows.
+- Python modules ship compiled, in a form that does not depend on file times. Preview 2 carried bytecode that any ZIP extraction invalidates, so each start compiled the engine's Python code again.
+- `Launch-Low-Space.cmd` asks Windows to compress the app folder once with `compact /exe:lzx`. On drives that are not NTFS nothing changes. Undo it with `compact /u /s /exe:lzx` inside the folder.
+
 ## Verification on the Mac mini
 
 - 680 tests passed. Six Windows-only launcher tests and one test requiring a private SketchUp file were skipped.

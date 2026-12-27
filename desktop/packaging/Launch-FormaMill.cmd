@@ -3,10 +3,20 @@ setlocal EnableExtensions DisableDelayedExpansion
 title FormaMill
 set "ROOT=%~dp0root"
 set "FORMAMILL_SITE=%~dp0site"
+if exist "%~dp0site\pure.zip" set "FORMAMILL_SITE=%~dp0site;%~dp0site\pure.zip"
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONNOUSERSITE=1"
 set "PYTHONHOME="
 set "PYTHONPATH="
+rem The interface needs Windows 10 version 1809. Older systems would only report a missing DLL.
+set "FM_BUILD="
+for /f "tokens=3 delims=.]" %%B in ('ver') do set "FM_BUILD=%%B"
+if defined FM_BUILD if %FM_BUILD% LSS 17763 (
+  echo FormaMill needs Windows 10 version 1809 or later, or Windows 11. This PC runs build %FM_BUILD%.
+  echo Run Windows Update, or use FormaMill on another PC.
+  pause
+  exit /b 1
+)
 rem Keep an explicit override for developers. A portable copy never needs Program Files.
 if not defined FORMAMILL_FREECAD_PATH if exist "%~dp0engine\" set "FORMAMILL_FREECAD_PATH=%~dp0engine"
 if not defined FORMAMILL_FREECAD_PATH (

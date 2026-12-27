@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from tools import stage_windows_engine as windows_engine
+from tools import slim_windows, stage_windows_engine as windows_engine
+from tools.release_metadata import REDUCED_ENGINE
 from tools.stage_render_runtime import VERSIONS as RENDER_DEPS, keep
 
 ARCHIVES = {"macOS-arm64": "FormaMill-0.1.0-macOS-arm64-preview.dmg",
@@ -29,6 +30,14 @@ BUNDLED_ENGINE_SEAL = "3556b8dd471d90fab63689a1ace9db31852d1ac7d190ee053df889afe
 WINDOWS_ENGINE = windows_engine.ENGINE + "/"
 # Volume bookkeeping that macOS itself creates on a disk image; not shipped content.
 VOLUME_SYSTEM = (".fseventsd/", ".Trashes", ".Spotlight-V100/", ".TemporaryItems/")
+# DLLs that Windows 10 1809 and later provide. Anything else the engine loads must ship with it.
+SYSTEM_DLLS = frozenset("""
+    advapi32 api-ms-win-core-path-l1-1-0 api-ms-win-core-winrt-l1-1-0 api-ms-win-core-winrt-string-l1-1-0
+    api-ms-win-shcore-scaling-l1-1-1 authz bcrypt comdlg32 crypt32 d3d11 d3d12 d3d9 dbghelp dnsapi dwmapi dwrite dxgi
+    gdi32 hid imagehlp imm32 iphlpapi kernel32 mpr ncrypt netapi32 ole32 oleaut32 opengl32 psapi rpcrt4 secur32 setupapi
+    shell32 shlwapi uiautomationcore user32 userenv uxtheme version winhttp winmm ws2_32 wsock32 wtsapi32
+""".split())
+SYSTEM_DLLS = frozenset(name + ".dll" for name in SYSTEM_DLLS) | {"winspool.drv"}
 # Both engines now ship inside the package. No companion installers are required.
 ENGINES = {name: {} for name in ARCHIVES}
 
@@ -98,6 +107,34 @@ def windows_engine_tree(archive):
             with archive.open(item) as stream:
                 entries.append((item.filename[len(WINDOWS_ENGINE):], file_digest(stream, "sha256").hexdigest()))
     return windows_engine.tree_digest(entries)
+
+
+def verify_slim_package(archive):
+    """The reduced engine holds only upstream binaries, every DLL they load, and compiled Python code."""
+    record = json.loads(archive.read("metadata/slim-package.json"))
+    paths = {name for name in archive.namelist() if not name.endswith("/")}
+    lower = {PurePosixPath(name).name.lower() for name in paths if name.startswith("engine/")}
+    for part in ("engine", "site"):
+        expected = {f"{part}/{name}": digest for name, digest in record[part]["native_files"].items()}
+        shipped = {n for n in paths if n.startswith(part + "/") and PurePosixPath(n).suffix.lower() in slim_windows.NATIVE}
+        assert shipped == set(expected), f"native files differ from the record: {sorted(shipped ^ set(expected))[:5]}"
+        for name, digest in expected.items():
+            with archive.open(name) as stream:
+                assert file_digest(stream, "sha256").hexdigest() == digest, name
+    absent = set(record["engine"]["system_dlls"]) & lower
+    assert not absent, f"DLLs recorded as part of Windows are in the engine: {sorted(absent)}"
+    assert set(record["engine"]["system_dlls"]) <= SYSTEM_DLLS, \
+        f"DLLs neither shipped nor part of Windows 10: {sorted(set(record['engine']['system_dlls']) - SYSTEM_DLLS)}"
+    sources = [n for n in paths if n.endswith(".py") and n.startswith(("engine/", "site/"))
+               and PurePosixPath(n).name not in {"Init.py", "InitGui.py"}
+               and not (n.startswith("site/") and n.split("/")[1] in slim_windows.KEEP_SOURCE)]
+    assert not sources, f"uncompiled Python code: {sources[:5]}"
+    assert {"engine/bin/python311.zip", "site/" + slim_windows.PURE} <= paths
+    for mod in record["engine"]["workbenches"]:
+        assert any(n.startswith(f"engine/Mod/{mod}/") for n in paths), mod
+    offer = archive.read("SOURCE-OFFER.txt").decode("utf-8")
+    assert all(text in offer for text in REDUCED_ENGINE.values()), "the source offer does not say the engine is reduced"
+    return record
 
 
 def verify_windows_modules(archive):
@@ -196,7 +233,8 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
                 assert max(map(len, paths)) <= 210, "paths too long for a short Windows install folder"
             assert not any(x.lower().startswith("freecad-") and x.lower().endswith(".exe") for x in paths), \
                 "the Windows archive still ships a FreeCAD installer"
-            tree = windows_engine_tree(archive)
+            slim = verify_slim_package(archive) if "metadata/slim-package.json" in paths else None
+            tree = windows_engine_tree(archive) if slim is None else (windows_engine.ENGINE_FILES, windows_engine.ENGINE_TREE_SHA256)
             assert tree == (windows_engine.ENGINE_FILES, windows_engine.ENGINE_TREE_SHA256), \
                 f"bundled FreeCAD is not the pinned 1.1.4 portable build: {tree}"
         if assistant:

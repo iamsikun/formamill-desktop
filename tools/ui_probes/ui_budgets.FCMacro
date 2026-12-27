@@ -2,6 +2,7 @@
 
 - Inspector update after a selection change: under 50 ms (median and p95 over 30 changes, 24-cabinet fixture).
 - Palette open: under 30 ms (median and p95 over 30 opens).
+- Idle with two projects open: no layout passes at all (they once re-activated each other's windows forever).
 - Check refresh on F07: under 0.5 s (compile plus the Check panels). F07 is a private project
   (fixtures/private/projects/F07/project.json, git-ignored, G5); only timings are written, never its contents. When it
   is missing the probe says so and measures nothing for it.
@@ -65,10 +66,16 @@ def settle():
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
+def wait(ms):
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
 def run():
     try:
         from formamill.shell import current
-        from formamill.fixtures import batch
+        from formamill.fixtures import batch, syn_box
         from formamill.freecad_host import new_document
         shell = current()
         R["windows_power_throttling"] = foreground_speed()
@@ -111,6 +118,17 @@ def run():
             samples.append((time.perf_counter() - started) * 1000)
         shell.palette.hide()
         R["palette_open"] = {**stats(samples), "budget_ms": 30, "samples_ms": [round(x, 2) for x in samples]}
+        # Idle: a second project, then nothing. The timer that runs layout passes must stay quiet.
+        new_document(syn_box())
+        shell.set_stage("design")
+        passes = []
+        shell._apply_timer.timeout.connect(lambda: passes.append(1))
+        wait(1000)
+        passes.clear()
+        cpu = time.process_time()
+        wait(2000)
+        R["idle_two_projects"] = {"layout_passes": len(passes), "budget": 0,
+                                  "cpu_percent": round((time.process_time() - cpu) / 2 * 100, 1)}
         # Check refresh on F07.
         f07 = root / "fixtures" / "private" / "projects" / "F07" / "project.json"
         if f07.is_file():
@@ -135,6 +153,7 @@ def run():
         else:
             R["check_refresh_f07"] = {"status": "BLOCKED", "missing": str(f07.relative_to(root))}
         R["status"] = "PASS" if (R["inspector_after_selection"]["p95_ms"] < 50 and R["palette_open"]["p95_ms"] < 30
+                                 and R["idle_two_projects"]["layout_passes"] == 0
                                  and R["check_refresh_f07"].get("p95_ms", 1e9) < 500) else "FAIL"
     except Exception:
         R["error"] = traceback.format_exc()
