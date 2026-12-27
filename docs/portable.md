@@ -1,0 +1,40 @@
+# FormaMill portable preview 2
+
+[中文使用说明](../README.md) · [English setup](../README.en.md) · [Release files](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)
+
+Both downloads were built from [4028908](https://github.com/iamsikun/formamill-desktop/commit/4028908161b320fc16ea407383b07027e0935c4d).
+Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
+Use the **SHA256SUMS.txt attached to Preview 2** to check these files. The installer and checksums in the repository root belong to Preview 1.
+
+## Space and compatibility
+
+| Package | Download | Unpacked | Test coverage |
+| --- | ---: | ---: | --- |
+| Windows x64 | 861,229,319 bytes | 2.39 GiB plus filesystem overhead | Static checks only. Windows 10 version 1809 or later and Windows 11 are trial targets. |
+| Apple silicon Mac | 874,908,008 bytes | About 2.9 GiB for the app | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
+
+- Windows uses NumPy 2.3.5 to retain the older [CPU baseline](https://numpy.org/doc/stable/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features). See the [Qt 6.8 platform matrix](https://doc.qt.io/qt-6.8/supported-platforms.html) for the Windows version target. Other dependencies, graphics drivers and older CPUs can still affect compatibility.
+- A Windows extraction contains 40,303 files. Space on disk varies with the drive's allocation unit size. Budget 5 GB free on NTFS for the download and extraction, plus room for projects. Some USB drives need considerably more. Avoid reformatting drives that contain files.
+- `Launch-Low-Space.cmd` uses a sibling `FormaMill-Data` folder for worker temporary files and saved output. It limits concurrent outputs to one, requests one thread from OpenBLAS and OpenMP and suppresses shortcuts. The normal launcher uses the Windows profile for outputs. Use the same launcher to see previously generated files.
+- Keep projects outside the program directory. Windows still uses local profile storage for settings, history and credentials. Treat a removable drive with design files and exports as private.
+- The Mac wrapper is ad-hoc signed and unnotarized. The bundled FreeCAD app retains its upstream signature. The scalar renderer reads raw RGB and sample weights to avoid a JIT conversion in the signed Python process.
+
+## Verification on the Mac mini
+
+- 680 tests passed. Six Windows-only launcher tests and one test requiring a private SketchUp file were skipped.
+- Both archives matched all 102 Python source files, the lockfile digest and the same clean source commit. The build checks the assistant resources, rendering libraries, source offer and notices.
+- Windows verification covered ZIP integrity, a pinned tree of 35,582 engine files, 168 x64 native library and extension headers, and the launcher scripts. The longest relative path is 153 characters. The desktop still needs Windows testing.
+- The packaged Mac app opened the sample from the Start page, changed 600 mm to 650 mm, undid and redid the edit, saved a project in a path with Chinese characters, reopened it at 650 mm and produced a five-board reference ZIP and three rendered views. Its signature verified again after exit.
+
+## Rebuild on macOS
+
+Start in a clean Git checkout with uv. Get the two named files from [FreeCAD's official 1.1.4 assets](https://github.com/FreeCAD/FreeCAD/releases/expanded_assets/1.1.4). Each build checks the upstream SHA-256 before extraction. Set `FORMAMILL_SOURCE_CONTACT` to your distribution's source contact if redistributing independently.
+
+```sh
+uv run --frozen --extra mcp python -m pytest -q
+uv run --frozen python -m tools.package_portable Windows-x64 /path/to/FreeCAD_1.1.4-Windows-x86_64-py311.7z artifacts/release/portable
+uv run --frozen python -m tools.package_portable macOS-arm64 /path/to/FreeCAD_1.1.4-macOS-arm64-py311.dmg artifacts/release/portable
+uv run --frozen python -m tools.verify_release_archives artifacts/release/portable --portable --assistant --commit "$(git rev-parse HEAD)"
+```
+
+Each command stages and verifies one package before replacing a previous build. To repeat verification for a single package, add `--platform Windows-x64` or `--platform macOS-arm64` to the last command. For a local experiment, `--allow-dirty` permits a checkout with uncommitted changes and marks the package accordingly.

@@ -1,57 +1,131 @@
-# FormaMill 家具设计桌面版
+# FormaMill 家具设计
 
-简体中文 · [English](README.en.md) · [下载 Windows 安装程序](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd) · [连接 LLM](#llm)
+简体中文 · [English](README.en.md) · [下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) · [遇到问题](#help) · [连接设计助手](#llm)
 
-画柜体、改板件尺寸、看效果图、导出参考清单。**Windows x64 · v0.1.0-preview1**。基础功能可离线使用，无需 GitHub 账号、编程工具或 AI 密钥。仅供设计和复核，不能直接下发机床。
+用 FormaMill 画柜子、改尺寸、看效果图、导出参考清单。第一次可以从一个 **600 毫米** 宽的示例柜开始。软件自带 FreeCAD，下载后可以离线练习，无需注册、编程或设置 AI。
 
-## 安装前先看电脑版本
+**便携试用版 · v0.1.0-preview2**　仅供设计和复核，请勿将导出文件直接用于机床。
 
-按 **Win + R**，输入 `winver` 看版本号。再打开 **设置 → 系统 → 关于（系统信息）**，查看“系统类型”。需要 **64 位操作系统、基于 x64 的处理器**。本包不适用 32 位系统、ARM 或 Mac。
+**[C 盘空间少或已拿到移动硬盘](#usb)** · [选择下载](#choose) · [已经打开软件，试做一个柜子](#sample)
 
-| 系统 | 建议 |
-| --- | --- |
-| Windows 11 x64 | 已验证下载安装、打开示例、保存和重新打开 |
-| Windows 10 x64，1809 或更高 | 可试装，建议先在一台 22H2 电脑验证。FormaMill 尚未在 Windows 10 实机测试 |
+## 让 ChatGPT 一步一步带你用
 
-[FreeCAD 1.1.4](https://www.freecad.org/downloads) 支持 Windows 10，[Qt 6.8](https://doc.qt.io/qt-6.8/windows.html) 要求 1809 或更新版本。更早系统请先联系管理员。
-
-## 第一次安装
-
-1. [点击下载 Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd)（[备用下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1)）。请认准发布者 **iamsikun/formamill-desktop**。绿色 Code 按钮下载的是开发源码。普通用户只需上面的安装程序。
-2. 双击下载的文件。普通用户即可，建议留出 6 GB 空间。安装程序从本项目和 FreeCAD 官方 GitHub 下载约 551 MB，校验后解压。看到 `[3/3]` 请耐心等几分钟。脚本未签名，若系统或公司策略拦截，请交给管理员核对[脚本](Install-FormaMill.cmd)和[校验值](SHA256SUMS.txt)，不要关闭防护。
-3. 等 FormaMill 首页打开，点击首页的 **示例工程**（SYN_BOX），能看到柜体并旋转视图就完成了。试试另存到“文档”，关闭再打开。请先用示例练习，保留原始图纸。
-
-下次用桌面或开始菜单的 FormaMill 快捷方式。如果没有快捷方式，按 **Win + R**，粘贴下面这行并回车，双击 `Launch-FormaMill.cmd`。中文图文手册在同一目录的 `FormaMill User Manual/index.html`。
+把下面整段复制给 ChatGPT。已经打开软件了？直接说你现在看到什么，它就可以从这一步接着教。
 
 ```text
-%LOCALAPPDATA%\FormaMillApps\v0.1.0-preview1
+https://github.com/iamsikun/formamill-desktop
+请读这个项目的中文 README，用中文教我用 FormaMill。
+先问我现在做到哪一步了。每次只告诉我一个操作、点哪里、应该看到什么，等我回复再继续。
+下载前请带我看系统版本和剩余空间。C 盘空间少就优先用其他盘或移动硬盘。
+先不用配置 AI。请陪我把示例柜改成 650 毫米宽，保存后再打开确认。
 ```
 
-## 让 ChatGPT 或其他助手带你安装
+如果 ChatGPT 打不开链接，把本页从“选哪个版本”到“保存后再打开”的文字发给它。
 
-复制这段话给助手。如果它打不开网页，把本页文字也粘贴过去。
+<a id="choose"></a>
 
-> 请读 https://github.com/iamsikun/formamill-desktop 的 README，用中文一步一步带我安装 FormaMill。先教我确认电脑型号和系统类型，每次只说一步，等我回复。先不接 AI，陪我打开示例、保存并重新打开。遇到报错请按原文排查。如果你不能操作我的电脑，告诉我该点哪里。
+## 选哪个版本
 
-**给助手**　先按上表确认系统和架构。Windows 10 符合条件时说明尚未实测，继续指导试装。表外系统请停下，不要假设有对应安装包。具备本地操作权限时，先说明下载来源、用户目录和快捷方式变化，经同意后校验安装脚本 SHA-256 再运行。仅能浏览网页时请逐步指导。不要代填密钥、上传图纸、改安全策略或开放网络端口。未确认示例打开前不要声称安装成功。
+| 你的电脑 | 只需下载一个文件 | 接下来 |
+| --- | --- | --- |
+| Windows 10 或 11，C 盘空间少 | [下载 Windows 便携版 ZIP · 约 821 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [用 D 盘或移动硬盘](#usb) |
+| Windows 10 或 11，本机空间充足 | [下载同一个 Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [在本机打开](#windows) |
+| Mac，配备 Apple 芯片 | [下载 Mac 版 DMG · 约 834 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [在 Mac 上打开](#mac) |
 
-## 工厂离线安装
+**Windows**　按 **Windows 键 + I**，点 **系统 → 关于（系统信息）**。看“系统类型”，需要 **64 位操作系统、基于 x64 的处理器**。Windows 10 还要看“Windows 规格”里的“版本”，至少 **1809**，22H2 也可以试。按 **Windows 键 + E**，点 **此电脑**，每个盘下面会显示可用空间。
 
-联网电脑下载上面的安装脚本、[FormaMill 程序包](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/FormaMill-Windows-x64.zip) 和 [FreeCAD 官方便携包](https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Windows-x86_64-py311.7z)。**三个文件原名放在同一个文件夹，不要解压**。拷到目标电脑，双击安装脚本。每个 Windows 用户各装一次。管理员可加 `--no-launch` 只安装。
+**Mac**　需要 macOS 13 或更新版本。点左上角 ** → 关于本机**，看“芯片”是否写着 Apple M 系列。此版本不适用于 Intel Mac、32 位 Windows 或 Windows ARM。
 
-## 常见问题
+本次在 Apple 芯片 Mac mini 上实测。Windows 便携包已做文件和依赖检查，**尚未在 Windows 10 或 11 实机运行**。请先试示例。下载请认准 `iamsikun/formamill-desktop`。绿色 **Code** 按钮和 **Source code** 提供开发源码。遇到系统安全拦截，请[先停下来核对](#help)。
 
-- **下载失败**　检查能否访问 GitHub Releases。网络受限时用上面的离线方案。出现 SHA256 mismatch 请停止，重新从对应官方链接下载，检查是否被浏览器加了 (1)。
-- **解压失败**　检查磁盘空间和 Windows 更新。Windows 10 若提示找不到 `tar.exe` 或不支持 `.7z`，离线安装也会用到它，请交给管理员检查系统解压工具。失败的临时文件在 `%LOCALAPPDATA%\FormaMillApps` 中，关闭安装程序后只清理本次报错显示的 `setup-…` 目录。
-- **已经安装**　同版不会覆盖。按上面的路径启动。需要重装时先备份工程，退出软件，把旧版本目录改名再安装。
-- **更新或卸载**　工程放在程序目录之外。新版装到独立目录，确认工程能打开再删除旧版。卸载时退出程序并移除对应版本目录及快捷方式。偏好和助手记录保留在 `%LOCALAPPDATA%\FormaMill`，云服务凭据另在 Windows 凭据管理器中。
-- **需要帮助**　只提供系统版本、出错步骤和脱敏后的报错文字。公开 Issue 中不要放客户信息、工程、密钥或配对文件。
+<a id="usb"></a>
+
+## C 盘空间少，用其他盘或移动硬盘
+
+**已经有人帮你准备好移动硬盘了？** 插上它，找到 `FM` 文件夹，直接从第 3 步开始。盘符可能会变，下面用 `E:` 举例。
+
+1. **准备空间。** 建议选至少有 **5 GB 可用空间** 的 NTFS 盘，工程另留空间。普通 U 盘可能需要更多空间，请勿格式化。可以在另一台 Windows 电脑上下载和解压，再把移动硬盘带到旧电脑。只有一台电脑时，下载时选 **另存为**，直接存到空间充足的盘。
+2. **解压整个文件。** 右键点下载的 `FormaMill-0.1.0-Windows-x64-portable.zip` → **全部解压缩…**，目标填 `E:\FM`，把 `E:` 换成实际盘符。等解压结束。如果在另一台电脑上准备，安全弹出后再接到旧电脑。
+3. **打开软件。** 打开解压好的 `FM` 文件夹，双击 **`Launch-Low-Space.cmd`**。有的电脑只显示 **Launch-Low-Space**。等到出现 **示例工程**，就可以[开始练习](#sample)了。
+4. **下次仍用这个文件打开。** 这个方式不会创建桌面快捷方式。先保存并退出软件，再安全弹出移动硬盘。
+
+确认能重新打开练习文件后，可删除下载的 ZIP，保留解压好的整个文件夹。
+
+在这个例子中，临时文件和导出的成果分别放在 `E:\FormaMill-Data\Temp` 和 `E:\FormaMill-Data\Outputs`。软件一次只处理一个导出或渲染任务。设置、最近打开的路径和助手记录仍在这台电脑上，Windows 自身也需要一些可用空间。
+
+<a id="windows"></a>
+
+## 在 Windows 本机打开
+
+先留出 **5 GB** 空间。右键点 Windows ZIP → **全部解压缩…**，选一个可写的空文件夹，例如 `D:\FM`。解压完成后进入文件夹，双击 **`Launch-FormaMill.cmd`**。首次启动会尝试添加桌面和开始菜单快捷方式。以后也可以双击原文件启动。[去打开示例工程](#sample)
+
+<a id="mac"></a>
+
+## 在 Mac 上打开
+
+建议留出 **5 GB** 空间。打开下载的 **`FormaMill-0.1.0-macOS-arm64-portable.dmg`**，将 **FormaMill** 拖到 **Applications（应用程序）**。复制结束后推出磁盘映像，从“应用程序”打开 **FormaMill**，然后[试做示例柜](#sample)。此试用版未经过 Apple 公证。如果 macOS 拦截，请保留系统防护并[查看帮助](#help)。
+
+<a id="sample"></a>
+
+## 打开示例柜，保存后再打开
+
+1. 如有首次设置，选 **简体中文** 和 **mm**，导航保持默认，点 **开始使用**。
+2. 在首页 **左下角** 点 **示例工程**。你会看到一个带层板的柜子。
+3. **单击一次**柜子。在右侧 **尺寸 → 宽** 里，把 `600` 改成 `650`，按 **回车**。双击会进入板件编辑。
+4. 按 **Ctrl + S**（Mac 用 **⌘ + S**）。选程序文件夹以外的位置，例如 `E:\我的图纸` 或“文稿”，保存为 `练习.fmill`。等顶部显示 **已保存** 再退出。
+5. 再次启动，点 **打开文件…**，选刚才的 `练习.fmill`。单击柜子，看到宽度仍是 **650 毫米** 就成功了。再点“示例工程”会新建一个 600 毫米的柜子。
+
+<details>
+<summary>看图找按钮 · 右边是“开始使用”，左下角是“示例工程”</summary>
+
+![FormaMill 中文首页，右侧有开始使用，左下角有示例工程](docs/manual/img/welcome.zh.png)
+
+</details>
+
+**想看效果图？** 保存后点顶部的 **渲染**。下面是用这个 650 毫米示例柜生成的效果图。老电脑可以跳过这一步。
+
+![带一层隔板的 650 毫米示例柜效果图](docs/manual/img/practice-650.jpg)
+
+<a id="help"></a>
+
+## 遇到问题
+
+| 看到的情况 | 先做这一步 |
+| --- | --- |
+| 下载很慢、找不到文件 | 打开[本次发布页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)，展开 **Assets**。Windows 选文件名结尾是 `Windows-x64-portable.zip` 的文件，Mac 选 `macOS-arm64-portable.dmg`。 |
+| 只有 `Install-FormaMill.cmd` 或 `FormaMill-Windows-x64.zip` | 这是旧版的文件。旧安装程序从移动硬盘运行也会占用系统盘。请用上面的便携版，保留旧工程。 |
+| 找不到启动文件，或提示缺少 FreeCAD | 确认已经解压整个 ZIP。启动文件旁边应有 `engine`、`root`、`site` 文件夹。请勿从压缩包内直接运行或单独移动启动文件。 |
+| 提示空间不足或无法创建文件夹 | 检查解压目标盘是否可写、空间是否够。可以换一个空文件夹重新解压。不要删除原图纸。 |
+| 系统拦截、文件损坏或校验失败 | 先停止。请可信的技术人员核对[下载来源](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)和[校验值](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt)。不要关闭安全防护。 |
+| 找不到右边的尺寸栏 | 点顶部 **设计**，再单击柜子。仍然找不到时，点 **设置 → 重置工作区**。 |
+| 显示“保存失败” | 保持工程打开。点顶部工程名 → **另存为…**，换到有空间、可写的位置，用新文件名保存。 |
+
+可以这样问 ChatGPT：“我用 Windows 10，做到解压这一步，屏幕上写着……。下一步点哪里？”只发去掉私人信息的报错文字。请勿发送客户图纸、密钥、配对文件或含个人信息的截图。
+
+<details>
+<summary>离线使用、更新、卸载和图文手册</summary>
+
+- **离线使用**　联网电脑下载对应的一个文件即可。Windows 可直接把整个解压好的文件夹带走。第一次练习无需下载模型或另装 FreeCAD。
+- **更新**　先备份工程，退出软件。Windows 将新版本解压到新文件夹，保留同级的 `FormaMill-Data`。确认旧工程能打开再移除旧程序。Mac 请先备份旧版应用。
+- **卸载**　退出后移除对应的程序文件夹或 Mac 应用，以及不用的旧快捷方式。保留自己的工程和导出成果。设置、助手记录和另存的凭据会保留。
+- **图文手册**　Windows 在解压目录、Mac 在磁盘映像中打开 `FormaMill User Manual/index.html`。可以从第 3 章开始。安装方法请以本页为准。
+
+</details>
+
+### 给 ChatGPT 和其他助手
+
+用户只发链接时，先用对方的语言问“你是第一次打开、已经拿到移动硬盘，还是用到哪一步遇到了问题？”每次只给一个操作，等用户确认画面再继续。已有文件时先看文件名，避免重复下载。按上表核对系统、版本、盘符和空间。Windows 10 符合条件可说明限制后试用。系统不符时停下。
+
+普通聊天只能指导点击。除非用户主动要求，请跳过源码、命令行、模型和配对。能操作电脑的助手应先说明下载来源、保存位置和快捷方式变化，征得同意，按本次发布的 SHA-256 校验文件。不可索取密钥、上传图纸、绕过系统防护或开放端口。等用户重新打开练习文件，确认宽度为 650 毫米，再说练习完成。
 
 <a id="llm"></a>
 
-## 如何连接大语言模型（LLM）
+## 可选 · 在软件里使用 AI
 
-只需要 ChatGPT 教你安装，发上面的提示词即可。要让 AI 看懂当前柜体，请打开**示例工程**，再按用途选下面一种方式。安装不会自动连接任何模型。
+让 ChatGPT 教你点哪里，发本页链接就够了。要让助手读取当前工程或预览修改，请先打开**新的示例工程**，让宽度从 600 毫米开始。空间紧张时请跳过本地模型。
+
+<details>
+<summary>展开 Windows 模型设置、云 API 和客户端配对说明（LLM / MCP）</summary>
 
 | 想做什么 | 选哪一种 | 需要准备 |
 | --- | --- | --- |
@@ -77,23 +151,27 @@
 1. 先取得工厂许可。真实请求可能发送对话、工程上下文和附图。诊断使用合成数据，也可能产生费用。[ChatGPT 订阅与 API 分开计费](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)。
 2. 从 [OpenAI API 平台](https://platform.openai.com/api-keys) 获取项目密钥和有权限使用的模型 ID。只在软件的 **API 密钥** 栏输入密钥，不发到聊天、截图或 GitHub。
 3. 进入 **设置 → 助手与连接… → 模型设置…**，提供方选 `openai`，保留默认地址，填入模型 ID 和密钥。也可选 `anthropic`、`google`、`deepseek` 或 `kimi`，使用对应平台的密钥和模型 ID。切换提供方后记得更新模型 ID。
-4. 选择 `json`，点 **测试并列出模型**，按结果选择可用模式并保存。密钥存入 Windows 凭据管理器。以后留空会复用密钥，要删除请点 **移除已存储的 API 密钥**。
+4. 选择 `json`，点 **测试并列出模型**，按结果选择可用模式并保存。密钥存入 Windows 凭据管理器或 macOS 钥匙串。以后留空会复用密钥，要删除请点 **移除已存储的 API 密钥**。
 
 **验证 A 或 B**　先在测试结果中确认所选模式的检查通过（`text` 可查看 `stream` 测试）。部分简单指令可由内置规则处理，单看预览不能证明模型已连接。选中示例柜，按 **Ctrl + K**，输入“把选中的柜子加宽 50 毫米，只显示提议”，选择 **请助手提出这项修改**。检查宽度是否从 600 变为 650 毫米。先看预览，练习时可直接放弃提议。若只看到命令搜索，检查设置是否保存、状态栏是否仍显示“助手 · 未启用”。
 
 ### C · 连接外部助手（MCP）
 
-1. 打开示例工程，进入 **设置 → 助手与连接… → 连接 AI 客户端…**。选择本机私有目录，首次请主动选 **只读**。保持工程打开。
+1. 打开新的示例工程，进入 **设置 → 助手与连接… → 连接 AI 客户端…**。选择本机私有目录，首次请主动选 **只读**。保持工程打开。
 2. 打开生成的 `FormaMill-connect-…` 文件夹。在支持本地 STDIO 的客户端中添加服务器，照抄 `codex-mcp.toml` 中的 `command`、每个 `args` 参数和可选的 `env`。用 [Codex](https://developers.openai.com/codex/mcp/) 时，可把完整的 `[mcp_servers.formamill]` 及相关配置合并到 `%USERPROFILE%\.codex\config.toml`，保留已有配置，避免重复添加同名项。Claude Code 可使用生成的 `claude-code.json`。
 3. 重新加载客户端，确认工具列表出现 FormaMill，再问“请读取 FormaMill 当前工程，告诉我柜体宽度，不做修改”。应能读到 **600 毫米**。只读仍可能把工程信息交给外部服务，先确认数据许可。
 4. 要编辑请重新配对，选 **读取并提议修改**，在 FormaMill 审核批准后让客户端继续提交。关闭工程或选择 **断开客户端** 后，旧配对失效。下次用新配置替换旧条目。
 
-普通网页聊天无法直接读取本机配对文件。若客户端没有本地 MCP 入口，请用 A 或 B。远程接入由管理员按安装目录的 `root/docs/agent-remote.md` 配置 HTTPS 和 OAuth。不要公开配对文件或端口。更多操作见[设计助手指南](AI.md)和安装目录中的 `root/docs/agent-clients.md`。
+普通网页聊天无法直接读取本机配对文件。若客户端没有本地 MCP 入口，请用 A 或 B。远程接入由管理员按[远程接入指南](docs/agent-remote.md) 配置 HTTPS 和 OAuth。不要公开配对文件或端口。更多操作见[设计助手指南](AI.md)和[客户端说明](docs/agent-clients.md)。
 
 **连不上时**　连接被拒绝先查服务和端口。模型不存在就核对完整 ID。401/403 请检查密钥及权限，429 请检查额度或限速。只有模型列表并不能证明模型能完成提议，请用示例验证。
 
-## 开发与测试
+</details>
 
-本仓库统一维护源码、测试、文档和 Windows 发布包。日常开发使用 main 分支，安装请选 [Releases](https://github.com/iamsikun/formamill-desktop/releases)。源码测试需要 Python 3.11–3.13、Git 和 uv。在仓库根目录运行 `uv run --frozen --extra mcp python -m pytest -q`。部分测试按平台或私有样本可用性跳过。请勿提交实际订单、客户图纸、密钥或审计资料。
+[设计助手指南](AI.md) · [模型设置](docs/agent-models.md) · [客户端配对](docs/agent-clients.md) · [效果图指南](docs/rendering.md)
 
-程序包内含 FormaMill 的 Python 源码、MIT 许可和第三方声明（`root/THIRD_PARTY_NOTICES.md`）。FreeCAD 1.1.4 由用户从[上游发布页](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4)直接获取。
+## 开发与验证
+
+[便携版构建与测试说明](docs/portable.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [源码获取](docs/SOURCE-OFFER.md)
+
+开发环境使用 Git、uv 和 Python 3.11–3.13。在仓库根目录运行 `uv run --frozen --extra mcp python -m pytest -q`。部分测试需要 Windows 或私有样本。请勿提交客户资料、密钥或审计记录。

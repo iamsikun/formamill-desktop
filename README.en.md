@@ -1,57 +1,131 @@
-# FormaMill Desktop for furniture design
+# FormaMill for furniture design
 
-[简体中文](README.md) · English · [Download Windows setup](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd) · [Connect an LLM](#llm)
+[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) · [Troubleshooting](#help) · [Connect an assistant](#llm)
 
-Design cabinets, adjust panels, render a scene and export reference lists. **Windows x64 · v0.1.0-preview1**. Core features work offline without a GitHub account, developer tools or AI key. Use this preview for design and review only. Do not send its output directly to machinery.
+Design cabinets, change dimensions, render a view and export reference lists. Start with a **600 mm** sample cabinet. FreeCAD is included. After downloading, you can practice offline without an account, coding tools or an AI key.
 
-## Check your computer
+**Portable preview · v0.1.0-preview2** For design and review only. Never send these files directly to machinery.
 
-Press **Win + R**, type `winver` and check the version. In **Settings → System → About**, look for **64-bit operating system, x64-based processor**. This package does not target 32-bit Windows, ARM or macOS.
+**[Low on space or already have a USB drive?](#usb)** · [Choose a download](#choose) · [Try the sample](#sample)
 
-| System | What to expect |
-| --- | --- |
-| Windows 11 x64 | Download, installation, sample creation, save and reopen tested |
-| Windows 10 x64, version 1809 or later | Trial only. Test on one PC first, preferably 22H2. FormaMill has not been tested on Windows 10 hardware. |
+## Ask ChatGPT to walk you through it
 
-[FreeCAD 1.1.4](https://www.freecad.org/downloads) supports Windows 10. [Qt 6.8](https://doc.qt.io/qt-6.8/windows.html) requires 1809 or newer. Check with IT for older systems.
-
-## Install and open your first project
-
-1. [Download Install-FormaMill.cmd](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/Install-FormaMill.cmd) or use the [release page](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview1). Check the publisher is **iamsikun/formamill-desktop**. The green Code button downloads development source. Use the installer above for normal use.
-2. Double-click the downloaded file as a regular user. Allow 6 GB of free space. Setup downloads about 551 MB from this release and FreeCAD’s official GitHub release, verifies both archives and extracts them. Step `[3/3]` can take several minutes. The script is unsigned. If blocked, ask IT to review the [script](Install-FormaMill.cmd) and [checksums](SHA256SUMS.txt). Keep system protections enabled.
-3. On the home screen, click **Sample project** (SYN_BOX). Rotate the cabinet, save a copy in Documents, close it and reopen it. Keep original drawings separate.
-
-Use the desktop or Start menu shortcut next time. If missing, press **Win + R**, paste the following path and open `Launch-FormaMill.cmd`. The illustrated bilingual manual is in `FormaMill User Manual/index.html` in the same folder.
+Copy the whole message below into ChatGPT. If you have already started, add what you see on the screen.
 
 ```text
-%LOCALAPPDATA%\FormaMillApps\v0.1.0-preview1
+https://github.com/iamsikun/formamill-desktop/blob/main/README.en.md
+Read this guide and help me use FormaMill. First ask how far I got.
+Give me one action at a time. Tell me what to click and what I should see, then wait.
+Before downloading, help me check my system and free space. If C: is low, use another drive.
+Skip AI setup. Help me change the sample cabinet to 650 mm, save it and reopen it.
 ```
 
-## Ask ChatGPT or another assistant for help
+If ChatGPT cannot read the link, paste the sections from “Choose a download” through “Save and reopen your first cabinet” into the chat.
 
-Copy this prompt. If the assistant cannot open the link, paste this page too.
+<a id="choose"></a>
 
-> Read https://github.com/iamsikun/formamill-desktop/blob/main/README.en.md and guide me through FormaMill setup. Check my Windows version and system type first. Give me one step at a time and wait for my reply. Skip AI setup for now. Help me open, save and reopen the sample. If you cannot operate my computer, tell me where to click. Use the actual error message to troubleshoot.
+## Choose a download
 
-**For assistants** — Follow the system table. Explain the Windows 10 test limitation and continue with a trial on eligible PCs. Stop on unsupported systems. If authorized to operate locally, explain download sources, per-user location and shortcuts, obtain consent and verify the script’s SHA-256 before running it. Otherwise guide the user. Never request keys, upload drawings, change security policies or open ports. Confirm that the sample opens before reporting success.
+| Your computer | Download one file | Next step |
+| --- | --- | --- |
+| Windows 10 or 11, little room on C: | [Windows portable ZIP · ~821 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [Use a second drive or USB drive](#usb) |
+| Windows 10 or 11, plenty of room | [Same Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-Windows-x64-portable.zip) | [Open on this PC](#windows) |
+| Mac with Apple silicon | [Mac disk image · ~834 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [Open on Mac](#mac) |
 
-## Offline installation for a workshop
+**Windows** Press **Windows key + I**, then **System → About**. Under **System type**, look for **64-bit operating system, x64-based processor**. For Windows 10, check **Version** under **Windows specifications**. Try version **1809 or later**, including 22H2. Press **Windows key + E** and choose **This PC** to see free space under each drive.
 
-On a connected PC, download the setup script above, the [FormaMill ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview1/FormaMill-Windows-x64.zip) and [FreeCAD portable archive](https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-Windows-x86_64-py311.7z). **Keep all three files together under their original names. Leave both archives compressed.** Copy the folder to the target PC and double-click the script. Install once per Windows user. IT can use `--no-launch` to skip startup.
+**Mac** Use macOS 13 or later. Open ** → About This Mac**. Look for an Apple M-series chip. This release does not target Intel Macs, 32-bit Windows or Windows on ARM.
 
-## Troubleshooting and maintenance
+Tested on an Apple silicon Mac mini. The Windows archive and its dependencies passed file checks. **This preview has yet to run on Windows 10 or 11 hardware.** Try the sample first. Download from `iamsikun/formamill-desktop`. The green **Code** button and **Source code** links are for developers. If a security warning blocks you, [stop and check the download](#help).
 
-- **Download failed** — Check access to GitHub Releases or use offline setup. On SHA256 mismatch, stop and download fresh copies from the official links. Check for duplicate filename suffixes like (1).
-- **Extraction failed** — Check disk space and Windows updates. If Windows 10 reports a missing `tar.exe` or unsupported `.7z`, ask IT to check the system extractor. Offline setup uses it too. After closing setup, remove only the failed run’s `setup-…` folder shown in the error under `%LOCALAPPDATA%\FormaMillApps`.
-- **Already installed** — Open the version folder above. To reinstall, back up projects, quit FormaMill and rename the existing version folder first.
-- **Update or uninstall** — Save work outside the app folder. Open your files in the new version before removing the old folder. To uninstall, quit, remove the version folder and its shortcuts. Preferences and assistant history remain in `%LOCALAPPDATA%\FormaMill`. Cloud credentials are stored separately in Windows Credential Manager.
-- **Get help** — Share the Windows version, failing step and redacted error text. Keep customer data, projects, keys and pairing files out of public issues.
+<a id="usb"></a>
+
+## Low on space? Use a second drive or USB drive
+
+**Already have a prepared drive?** Plug it in, open the `FM` folder and start at step 3. The examples use `E:`. Your drive letter may change between PCs.
+
+1. **Pick a drive you can write to.** Allow **5 GB** for setup, plus room for projects. A fast NTFS external SSD works well. Other formats may need more space. Keep existing drives as they are. You can download and extract the ZIP on another Windows PC. If using the older PC, choose **Save as** in the browser and save directly to the drive with space.
+2. **Extract the whole ZIP.** Right-click `FormaMill-0.1.0-Windows-x64-portable.zip` → **Extract All…**. Enter `E:\FM`, replacing `E:` with your drive letter. Wait for extraction to finish. If you used another PC, safely eject the drive and plug it into the older one.
+3. **Open the app.** Inside the extracted `FM` folder double-click **`Launch-Low-Space.cmd`**. Windows may show just **Launch-Low-Space**. When you see **Sample project**, [try the cabinet](#sample).
+4. **Use that same file next time.** This mode skips desktop shortcuts. Save your work and quit before safely ejecting the drive.
+
+Once you can reopen the saved sample, you can remove the downloaded ZIP. Keep the whole extracted folder.
+
+In this example, temporary files go in `E:\FormaMill-Data\Temp` and exports in `E:\FormaMill-Data\Outputs`. One export or render runs at a time. Settings, recent paths and assistant history stay on the PC. Windows still needs some space on its system drive.
+
+<a id="windows"></a>
+
+## Open on this Windows PC
+
+Allow **5 GB** for setup. Right-click the Windows ZIP → **Extract All…**. Choose an empty folder you can write to, such as `D:\FM`. Open the extracted folder and double-click **`Launch-FormaMill.cmd`**. The first launch tries to add shortcuts to the desktop and Start menu. You can always reopen the same launcher. [Try the sample](#sample)
+
+<a id="mac"></a>
+
+## Open on Mac
+
+Allow **5 GB** for setup. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** and drag **FormaMill** to **Applications**. Once copying finishes, eject the disk image. Open **FormaMill** from Applications and [try the sample](#sample). This preview has no Apple notarization ticket. If macOS blocks it, keep protections enabled and [check the download](#help).
+
+<a id="sample"></a>
+
+## Save and reopen your first cabinet
+
+1. If the welcome panel appears, select **English** and **mm**, leave navigation as it is and choose **Start**.
+2. Click **Sample project** at the bottom left. You should see a cabinet with one shelf.
+3. **Single-click** the cabinet. On the right under **Size**, replace `600` in **W** with `650` and press **Enter**. Double-clicking switches to board editing.
+4. Press **Ctrl + S** (**⌘ + S** on Mac). Save as `practice.fmill` outside the app folder, for example in `E:\My designs` or Documents. Wait for **Saved** in the top bar before quitting.
+5. Launch again, click **Open file…** and choose your `practice.fmill`. Single-click the cabinet. If the width is still **650 mm**, you did it. Choosing **Sample project** again starts a fresh 600 mm cabinet.
+
+<details>
+<summary>Show the welcome screen · Start is on the right and Sample project is at the bottom left</summary>
+
+![FormaMill welcome screen with Start on the right and Sample project at the lower left](docs/manual/img/welcome.en.png)
+
+</details>
+
+**Curious about rendering?** After saving, choose **Render** at the top. Here is the 650 mm cabinet rendered on the Mac mini. You can skip this on an older PC.
+
+![The 650 mm practice cabinet with a single shelf](docs/manual/img/practice-650.jpg)
+
+<a id="help"></a>
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| Missing download | On the [preview page](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2), expand **Assets**. Look for the name ending in `Windows-x64-portable.zip` or `macOS-arm64-portable.dmg`. |
+| Only `Install-FormaMill.cmd` or `FormaMill-Windows-x64.zip` | These belong to the older installer. Even when started from USB it uses the system drive. Keep your projects and get the portable download above. |
+| Missing launcher or FreeCAD | Extract the whole ZIP. The launcher should be next to `engine`, `root` and `site`. Keep these together and run from the extracted folder. |
+| Disk full or unable to create a folder | Check space and write access on the destination drive. Try a new empty folder. Keep the original drawings. |
+| Security block, corrupted file or checksum mismatch | Stop. Ask a trusted technician to check the [source](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) and [checksums](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt). Keep system protections enabled. |
+| No size fields | Choose **Design** at the top and single-click the cabinet. If needed, choose **Settings → Reset workspace**. |
+| Save failed | Leave the project open. Click its name at the top → **Save As…**. Pick a writable drive with enough space and use a new filename. |
+
+When asking for help, give your OS, the step you reached and the exact error text with private details removed. Keep customer drawings, keys, pairing files and identifying screenshots out of chat and public issues.
+
+<details>
+<summary>Offline use, updates, removal and illustrated manual</summary>
+
+- **Offline use** Download one file on a connected machine. On Windows you can move the entire extracted folder. The sample needs no separate FreeCAD or AI downloads.
+- **Update** Back up projects and quit. On Windows, extract the new version into a fresh folder and keep the sibling `FormaMill-Data` folder. Check your projects before deleting the old app. Back up the previous app first on Mac.
+- **Remove** Quit the program, remove the app folder or Mac app and discard unused shortcuts. Keep your projects and exports. Preferences, assistant history and separately stored credentials remain.
+- **Illustrated manual** Open `FormaMill User Manual/index.html` in the extracted Windows folder or on the Mac disk image. Start at chapter 3. Use this README for current setup instructions.
+
+</details>
+
+### Notes for ChatGPT and other assistants
+
+If someone sends just the link, ask in their language whether they are starting fresh, have a prepared drive or are stuck at a particular step. Give one action, describe the expected screen and wait for a reply. Check existing filenames before downloading. Confirm the platform, version, drive letter and free space. Explain the testing limits before a Windows trial. Stop on unsupported systems.
+
+In ordinary chat, guide clicks. Skip code, shell commands, models and pairing unless requested. With local control, explain sources, destination and shortcut changes, ask for consent and verify this release’s SHA-256 before running anything. Keep secrets and drawings private, leave security controls in place and keep ports closed. Confirm success only after the saved sample reopens at 650 mm.
 
 <a id="llm"></a>
 
-## Connect a language model (LLM)
+## Optional · Use AI inside FormaMill
 
-Installation guidance needs no pairing. For project-aware assistance, open **Sample project** and choose one route. Setup connects no model automatically.
+A ChatGPT walkthrough only needs this link. To give an assistant access to a project or preview design edits, open a **fresh sample** at 600 mm. Skip local models on computers with little space.
+
+<details>
+<summary>Show Windows model settings, cloud API and client pairing instructions (LLM / MCP)</summary>
 
 | Goal | Route | You need |
 | --- | --- | --- |
@@ -77,23 +151,27 @@ Installation guidance needs no pairing. For project-aware assistance, open **Sam
 1. Obtain approval first. Real requests may send conversation, project context and attached images. Diagnostics use synthetic data and can incur charges. [ChatGPT and API billing are separate](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
 2. Get a project key from the [OpenAI API platform](https://platform.openai.com/api-keys) and a model ID your project can use. Enter the key only in the **API key** field. Keep it out of chats, screenshots and GitHub.
 3. Open **Settings → Assistant and connections… → Model settings…**. Choose `openai`, keep the default endpoint and enter the model ID and key. Alternatively choose `anthropic`, `google`, `deepseek` or `kimi` with that provider’s credentials. Update the model ID when switching providers.
-4. Select `json`, click **Test and list models**, choose a working mode and save. Windows Credential Manager stores the key. Leaving it blank later reuses the stored key. To delete it choose **Remove stored API key**.
+4. Select `json`, click **Test and list models**, choose a working mode and save. Windows Credential Manager or macOS Keychain stores the key. Leaving it blank later reuses the stored key. To delete it choose **Remove stored API key**.
 
 **Verify A or B** — First confirm the relevant diagnostic passed (for `text`, check `stream` for a text response). Built-in rules can handle simple edits, so a preview alone does not prove the model is connected. Select the sample cabinet, press **Ctrl + K**, type “Make the selected cabinet 50 mm wider. Preview only” and choose **Ask the assistant to propose this change**. Expect a preview from 600 to 650 mm. Discard the proposal after checking. If only command search appears, check that settings were saved and the status bar no longer shows “Assistant · off”.
 
 ### C · Connect an external assistant using MCP
 
-1. Open the sample and choose **Settings → Assistant and connections… → Connect an AI client…**. Select a private local folder and explicitly choose **Read only** for the first trial. Keep the project open.
+1. Open a fresh sample and choose **Settings → Assistant and connections… → Connect an AI client…**. Select a private local folder and explicitly choose **Read only** for the first trial. Keep the project open.
 2. Open the generated `FormaMill-connect-…` folder. In a local STDIO client, add a server using the exact `command`, individual `args` and optional `env` from `codex-mcp.toml`. For [Codex](https://developers.openai.com/codex/mcp/), merge its complete `[mcp_servers.formamill]` entry and related settings into `%USERPROFILE%\.codex\config.toml`. Preserve other entries and avoid duplicate sections. Claude Code can use the generated `claude-code.json`.
 3. Reload the client, check that FormaMill tools appear and ask “Read the open FormaMill project and report the cabinet width without changing anything.” Expect **600 mm**. Read-only access can still send data to the client’s provider. Check authorization first.
 4. To edit, pair again with **Read and propose changes**. Review and approve inside FormaMill, then ask the client to submit the approved change. Closing the project or choosing **Disconnect clients** invalidates the pairing. Replace the old entry when pairing again.
 
-Ordinary web chat cannot open a local pairing file. If your client lacks local MCP support, use A or B. Remote access requires administrator setup for HTTPS and OAuth as covered in `root/docs/agent-remote.md` in the installation. Keep pairing files private and ports closed. See `root/docs/agent-clients.md` for more clients.
+Ordinary web chat cannot open a local pairing file. If your client lacks local MCP support, use A or B. Remote access requires administrator setup for HTTPS and OAuth as covered in [the remote guide](docs/agent-remote.md). Keep pairing files private and ports closed. See [the client guide](docs/agent-clients.md) for more clients.
 
 **Connection problems** — For refused connections check the service and port. For unknown models verify the full ID. For 401/403 check key and permissions. For 429 check quotas and rate limits. A model list alone does not verify a proposal. Try the sample.
 
-## Development and testing
+</details>
 
-This repository maintains source, tests, documentation and Windows releases together. Develop on main and install from [Releases](https://github.com/iamsikun/formamill-desktop/releases). With Python 3.11–3.13, Git and uv, run `uv run --frozen --extra mcp python -m pytest -q` at the repository root. Some tests require a specific platform or private sample. Keep orders, customer drawings, keys and audit materials out of Git.
+[Design assistant guide (中文)](AI.md) · [Model settings](docs/agent-models.md) · [Client pairing](docs/agent-clients.md) · [Rendering (中文)](docs/rendering.md)
 
-The application ZIP includes FormaMill Python source, the MIT license and third-party notices in `root/THIRD_PARTY_NOTICES.md`. FreeCAD 1.1.4 comes directly from its [upstream release](https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4).
+## Development and verification
+
+[Portable builds and test coverage](docs/portable.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Source offer](docs/SOURCE-OFFER.md)
+
+With Git, uv and Python 3.11–3.13, run `uv run --frozen --extra mcp python -m pytest -q` at the repository root. Some tests require Windows or a private sample. Keep customer data, keys and audit records out of Git.
