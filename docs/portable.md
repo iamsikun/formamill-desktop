@@ -37,6 +37,14 @@ Use the **SHA256SUMS.txt attached to each release** to check its file. The insta
 
 Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a space and Chinese characters: the packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passes through `Launch-FormaMill.cmd` and through `Launch-Low-Space.cmd`, before and after the folder is compressed. The app ran without a visible desktop. Windows 10 and older graphics hardware are untested.
 
+## Verification of Preview 4
+
+- 892 tests passed on the Mac mini and 7 were skipped.
+- Both packages passed the release check against the same clean source commit. The Windows package reuses the engine from Preview 3. Each of its 1,489 uncompiled engine files matches the official FreeCAD 1.1.4 build. Preview 3 left the source archive out of `metadata/upstream-inventory.json`, and Preview 4 records it again.
+- The packaged acceptance workflow passed on the Mac mini and on one Windows 11 PC, from a folder whose name has a space and Chinese characters.
+- In both packaged apps, OBJ, STL and GLB files imported through the dialogs, a broken file was refused without changing the project, and undo restored the original.
+- The Realistic view was checked on the Mac mini, and on Windows with a software graphics driver. It has not been seen on a Windows graphics card, on Windows 10 or on an older PC.
+
 ## Verification of Preview 2 on the Mac mini
 
 - 680 tests passed. Six Windows-only launcher tests and one test requiring a private SketchUp file were skipped.
