@@ -1,0 +1,163 @@
+"""Visual features in the real app: decor, fittings, finishes, light and the Realistic display, with timings.
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_visuals.FCMacro audit/evidence/ui/visuals
+"""
+import json
+import os
+from pathlib import Path
+import statistics
+import sys
+import time
+import traceback
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+out.mkdir(parents=True, exist_ok=True)
+W = Gui.getMainWindow()
+R = {"checks": {}, "ms": {}}
+
+
+def settle(ms=0):
+    for _ in range(3):
+        Qt.QApplication.processEvents()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    if ms:
+        loop = QtCore.QEventLoop()
+        QtCore.QTimer.singleShot(ms, loop.quit)
+        loop.exec()
+
+
+def timed(name, call, n=1):
+    samples = []
+    for _ in range(n):
+        start = time.perf_counter()
+        call()
+        samples.append((time.perf_counter() - start) * 1000)
+    R["ms"][name] = {"median": round(statistics.median(samples), 2), "max": round(max(samples), 2), "n": n}
+
+
+def shot(name):
+    settle(150)
+    W.grab().save(str(out / f"{name}.png"))
+    Gui.activeDocument().activeView().saveImage(str(out / f"{name}-3d.png"), 1280, 800, "Current")
+
+
+def check(name, ok):
+    R["checks"][name] = bool(ok)
+
+
+def run():
+    try:
+        from formamill.shell import current
+        from formamill.fixtures import batch
+        from formamill.freecad_host import new_document, read_project, verify_geometry
+        from formamill.ui import visuals
+        from tools.render_examples import kitchen
+        shell = current()
+        W.showNormal()
+        W.resize(1440, 900)
+        doc = new_document(kitchen())
+        shell.set_stage("design")
+        Gui.activeDocument().activeView().viewAxonometric()
+        Gui.SendMsgToActiveView("ViewFit")
+        settle(300)
+        check("no visual library loaded for a plain project", "manifold3d" not in sys.modules)
+        view = shell.viewport
+        shot("1-materials")
+        start_revision = shell.context.revision()
+        original = read_project(doc)
+        timed("realistic_first", lambda: view.set_display("realistic"))
+        shot("2-realistic")
+
+        def flip():
+            view.set_display("materials")
+            view.set_display("realistic")
+        timed("realistic_toggle", flip, 5)
+        timed("refresh_unchanged", view.refresh, 20)
+        doors = [i for i, x in original["instances"].items() if original["definitions"][x["definition"]]["doors"]]
+        cmds = [visuals.fitting_command(original, i, "handle", "std.bar", "linked") for i in doors]
+        timed("handles_edit", lambda: shell.apply_commands(cmds, "Change fittings"))
+        for m in ("std.dining-table", "std.plant", "std.pendant", "std.fridge"):
+            timed("place " + m, lambda: shell.actions.place_item(m))
+            settle()
+        shell.apply_commands([visuals.finish_command("fronts", "forest"), visuals.look_command(light="evening")], "Change look")
+        Gui.SendMsgToActiveView("ViewFit")
+        shot("3-decorated-evening")
+        # The assistant's path: a typed preview with an invented handle, approved by the person.
+        service = shell.actions.assistant_dock.service
+        design = [{"action": "DefineModel", "id": "leaf-pull", "label": "Leaf pull", "kind": "handle", "unit": "mm", "shapes": [
+                      {"shape": "extrude", "profile": [[0, -60], [14, 0], [0, 60], [-14, 0]], "height": 6, "rotate": [90, 0, 0],
+                       "at": [0, -20, 0], "finish": "brass"},
+                      {"shape": "cylinder", "radius": 4, "height": 18, "rotate": [90, 0, 0], "finish": "brass"}]},
+                  visuals.fitting_command(read_project(doc), doors[0], "handle", "leaf-pull", "linked"),
+                  {"action": "SetLook", "light": "morning"}]
+        before = shell.context.revision()
+        proposal = service.preview_local(service.bind(doc), design)
+        check("preview changes nothing", shell.context.revision() == before)
+        from formamill.ui.proposals import effect_lines, summarize
+        R["summary"] = summarize(proposal)
+        R["effects"] = effect_lines(service.consequences(proposal["proposal"]))
+        shell.overlay.boxes(proposal["preview_geometry"], layer="preview", role="prop", dashed=True, fill=True)
+        shot("4-proposal")
+        shell.overlay.clear("preview")
+        shell.apply_commands(design, "Agent design")
+        settle()
+        shot("5-agent-handle-morning")
+        check("boards still verified", verify_geometry(doc)["revision"] == shell.context.revision())
+        # One undo step per edit, all the way back to the untouched project.
+        n = doc.UndoCount
+        for _ in range(8):
+            if shell.context.revision() == start_revision:
+                break
+            doc.undo()
+            shell.context.schedule()
+            settle(60)
+        R["undo_steps"] = n - doc.UndoCount
+        check("undo restores the original project", read_project(doc) == original)
+        for _ in range(R["undo_steps"]):
+            doc.redo()
+        shell.context.schedule()
+        settle(200)
+        shell.context.select([doors[0]])
+        shell.inspector.expanded.add("fittings")
+        shell.inspector.refresh(force=True)
+        settle(200)
+        shot("6-inspector-cabinet")
+        combo = shell.inspector.findChild(Qt.QComboBox, "FMFitting_handle")
+        combo.setCurrentIndex(combo.findData("std.knob"))
+        combo.activated.emit(combo.currentIndex())
+        settle(100)
+        d = read_project(doc)["definitions"][read_project(doc)["instances"][doors[0]]["definition"]]
+        check("the Inspector changes the handle", d["fittings"]["handle"]["model"] == "std.knob")
+        shell.context.select([])
+        settle(200)
+        shot("7-inspector-room")
+        import formamill.desktop_locale as locale
+        locale.set_language(locale.SIMPLIFIED_CHINESE)
+        settle(300)
+        shell.refresh()
+        shot("8-chinese")
+        locale.set_language(locale.ENGLISH)
+        settle(200)
+        # A plain 24-cabinet project: what every existing project pays.
+        view.set_display("materials")
+        plain = new_document(batch())
+        shell.set_stage("design")
+        settle(300)
+        timed("plain_refresh", view.refresh, 20)
+        timed("batch_realistic_first", lambda: view.set_display("realistic"))
+        timed("batch_realistic_orbit", lambda: (Gui.activeDocument().activeView().viewRotateLeft(), settle()), 8)
+        view.set_display("materials")
+        timed("batch_materials_orbit", lambda: (Gui.activeDocument().activeView().viewRotateLeft(), settle()), 8)
+    except Exception:
+        R["error"] = traceback.format_exc()
+    (out / "result.json").write_text(json.dumps(R, indent=2, ensure_ascii=False), encoding="utf-8")
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    QtCore.QTimer.singleShot(100, lambda: Qt.QApplication.instance().exit(0))
+
+
+QtCore.QTimer.singleShot(1500, run)

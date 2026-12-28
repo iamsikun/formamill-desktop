@@ -7,6 +7,7 @@ import re
 
 from ..agent_commands import BOOL, ID, array, check, choices, number, record
 from ..domain import DesignError
+from ..models import FINISH_NAMES, LIGHTS
 
 PRESETS = {
     "daylight": {"floor": "planks", "wall": "ivory", "lighting": 65, "decor": True},
@@ -17,17 +18,18 @@ PRESETS = {
 VIEWS = ("overview", "elevation", "detail", "high", "aisle")
 LONG_EDGE = {"preview": 768, "standard": 1920, "print": 3840}
 ASPECTS = {"16:9": (16, 9), "4:3": (4, 3), "1:1": (1, 1), "4:5": (4, 5), "9:16": (9, 16)}
-FINISHES = ("oak", "walnut", "marble", "ivory", "white", "taupe", "sage", "graphite", "blue", "brass")
+FINISHES = FINISH_NAMES
 SLOTS = ("fronts", "body", "counter")
 DEFAULTS = {"preset": "daylight", "quality": "standard", "aspect": "16:9",
             "views": ["overview", "elevation", "detail"], "exposure": 0, "lens_mm": 42, "zoom": 100,
-            "key": "left", "finishes": [], "isolate": False, "product_mask": False}
+            "key": "left", "light": "noon", "finishes": [], "isolate": False, "product_mask": False}
 FINISH = record({"target": {**ID, "maxLength": 160,
                              "description": "fronts, body, counter, material SKU, module ID or exact part_id."},
                  "finish": choices(*FINISHES)},
                 {"color": {"type": "string", "minLength": 7, "maxLength": 7,
                            "description": "#RRGGBB in sRGB. For wood or stone this tints the grain."},
-                 "roughness": number(0.05, 1, "number")})
+                 "roughness": number(0.05, 1, "number"),
+                 "grain_scale": {**number(0.25, 4, "number"), "description": "2 doubles the size of the wood or stone pattern."}})
 SCHEMA = record({}, {
     "preset": choices(*PRESETS), "quality": choices(*LONG_EDGE), "aspect": choices(*ASPECTS),
     "views": array(choices(*VIEWS), 1, len(VIEWS)),
@@ -37,10 +39,10 @@ SCHEMA = record({}, {
     "angle": {**number(-65, 65), "description": "Camera angle in degrees from the cabinet front, positive to the right."},
     "lens_mm": number(24, 100), "exposure": {**number(-2, 2, "number"), "description": "Exposure offset in stops."},
     "zoom": {**number(70, 160), "description": "Framing in percent. 100 fits the subject. Larger values can crop the product."},
-    "key": choices("left", "right"), "floor": choices("planks", "parquet", "plain", "marble"),
+    "key": choices("left", "right"), "light": choices(*LIGHTS), "floor": choices("planks", "parquet", "plain", "marble"),
     "wall": choices("white", "ivory", "taupe", "graphite", "sage"),
     "lighting": {**number(0, 150), "description": "Cabinet accent lighting in percent. 0 disables it."},
-    "decor": BOOL, "finishes": array(FINISH, 0, 24),
+    "decor": BOOL, "finishes": array(FINISH, 0, 48),
 })
 # The only place a file-backed finish can be chosen is the local desktop/CLI. In particular,
 # there is no filename, URL or asset reference for an external client to substitute.
@@ -67,10 +69,35 @@ def boards(compiled):
     return rows
 
 
+def finish_targets(compiled):
+    return {k for r in boards(compiled) if r["material"] != "REF_GLASS_6"
+            for k in (r["part_id"], r["module_id"], r["material"], slot(r))}
+
+
+def _saved_look(options, compiled):
+    """The project's saved look sits between the preset and this photo's own settings."""
+    look = (compiled or {}).get("visual", {}).get("look", {})
+    if not look:
+        return options
+    result = dict(options)
+    if "room" in look:
+        result.setdefault("preset", look["room"])
+    if "light" in look:
+        result.setdefault("light", look["light"])
+    if "cabinet_light" in look:
+        result.setdefault("lighting", look["cabinet_light"])
+    known, chosen = finish_targets(compiled), {f["target"] for f in options.get("finishes", [])}
+    saved = [{"target": k, **v} for k, v in sorted(look.get("finishes", {}).items()) if k in known - chosen]
+    if saved:
+        result["finishes"] = [*options.get("finishes", []), *saved]
+    return result
+
+
 def settings(options=None, compiled=None, *, local=False):
     """Expand once for approval. Never allow a client to choose paths, engine flags or programs."""
     options = {} if options is None else options
     check(LOCAL_SCHEMA if local else SCHEMA, options, "render.settings")
+    options = _saved_look(options, compiled)
     preset = options.get("preset", DEFAULTS["preset"])
     result = deepcopy({**DEFAULTS, **PRESETS[preset], **options})
     if len(set(result["views"])) != len(result["views"]):
@@ -108,8 +135,7 @@ def settings(options=None, compiled=None, *, local=False):
         visible = {key for r in rows for key in (r["part_id"], r["module_id"])}
         if "focus" in result and result["focus"] not in visible:
             raise DesignError("Choose a focus from the current cabinet or part IDs.")
-        known = {k for r in rows if r["material"] != "REF_GLASS_6"
-                 for k in (r["part_id"], r["module_id"], r["material"], slot(r))}
+        known = finish_targets(compiled)
         if targets - known:
             raise DesignError("No opaque surfaces match: " + ", ".join(sorted(targets - known)))
         for op in compiled["operations"]:
@@ -134,10 +160,10 @@ def describe(recipe, zh=False):
     r = settings(recipe)
     w, h = dimensions(r)
     rows = [f"{label(r['preset'])} · {w} × {h} · {', '.join(map(label, r['views']))}"]
-    labels = ("焦点", "角度", "主光", "灯带", "地板", "墙面", "软装") if zh else (
-        "Focus", "Angle", "Key", "LED", "Floor", "Wall", "Decor")
+    labels = ("焦点", "角度", "主光", "灯带", "时间", "地板", "墙面", "软装") if zh else (
+        "Focus", "Angle", "Key", "LED", "Time", "Floor", "Wall", "Decor")
     angle = f"{r['angle']}°" if "angle" in r else ("自动" if zh else "Auto")
-    values = [r.get("focus", "—"), angle, label(r["key"]), f"{r['lighting']}%",
+    values = [r.get("focus", "—"), angle, label(r["key"]), f"{r['lighting']}%", label(r["light"]),
               label(r["floor"]), label(r["wall"]), "✓" if r["decor"] else "—"]
     rows.append(" · ".join(f"{k} {v}" for k, v in zip(labels, values)))
     rows.append(f"{r['lens_mm']} mm · {r['zoom']}% · {r['exposure']:+g} EV")

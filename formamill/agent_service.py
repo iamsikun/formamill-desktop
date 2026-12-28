@@ -10,7 +10,8 @@ import sqlite3
 from time import monotonic
 from uuid import uuid4
 
-from .agent_commands import (COMMANDS, COMMAND_SCHEMA, HIGH_RISK, ID, TEXT, array, build_candidate, check, choices,
+from . import models
+from .agent_commands import (VISUAL_COMMANDS, COMMANDS, COMMAND_SCHEMA, HIGH_RISK, ID, TEXT, array, build_candidate, check, choices,
                              describe_change, number, record, screen_request)
 from .domain import DesignError, compile_project, digest, encode, project
 from .render import SCHEMA as RENDER_SCHEMA, settings as render_settings
@@ -338,6 +339,10 @@ class Service:
                   "preview_geometry": [{"part_id": row["part_id"], "finished": row["finished"],
                                         "origin": row["origin"], "axes": row["axes"]}
                                        for row in after["parts"] if row["module_id"] in changes["instances"]]}
+        if "visual" in after or p.get("decor") or p.get("models"):
+            from .ui.visuals import changed_outlines
+            public["preview_geometry"] += [{"part_id": f"visual-{i}", **row} for i, row in
+                                           enumerate(changed_outlines(compile_project(p), after)[1])]
         public["digest"] = digest(public)
         self.proposals = {k: v for k, v in self.proposals.items() if monotonic() < v.expires}
         if len(self.proposals) >= 100:
@@ -368,6 +373,8 @@ class Service:
                              "changed": len(parts["changed"])},
                   "issues": {key: sum(row["count"] for row in rows)
                              for key, rows in item.public["change"]["issues"].items()}}
+        from .ui.visuals import effects
+        result["visual"] = effects(item.public["change"]["fields"])
         try:
             sheets = [len(plan(c, project.get("stock_profile"))["sheets"])
                       for c, project in ((before, item.before), (after, item.candidate))]
@@ -518,6 +525,7 @@ class Service:
                 "position_um": item["origin"], "quarter_turns": item["turn"], "mirrored": item["mirror"],
                 "family": definition["family"], "shelves_um": definition["shelves"],
                 "doors": definition["doors"], "drawers": definition["drawers"],
+                **({"fittings": definition["fittings"]} if "fittings" in definition else {}),
                 "size_um": {k: definition[k] for k in ("width", "depth", "height", "thickness")},
                 "linked": [k for k, v in p["instances"].items() if k != iid and v["definition"] == item["definition"]]}
 
@@ -564,7 +572,13 @@ class Service:
             return self.bind(self.host.create(draft))
         if name == "command_schema":
             required, optional = COMMANDS[args["action"]]
-            return {"schema": record({"action": choices(args["action"]), **required}, optional)}
+            schema = record({"action": choices(args["action"]), **required}, optional)
+            if args["action"] not in VISUAL_COMMANDS:
+                return {"schema": schema}
+            # The catalogue is read on demand, so it costs an agent nothing until it designs something visual.
+            p = next((p for state, p in self._available() if owner != LOCAL and self.clients[owner][0] == state.document
+                      or owner == LOCAL and self.host.active() == state.native), None)
+            return {"schema": schema, "guide": models.guide(p)}
         if name == "documents":
             return {"documents": [{**state.binding(p), "label": p["label"], "active": self.host.active() == state.native}
                                   for state, p in self._available() if owner == LOCAL or (self.clients[owner][0] == state.document and self.clients[owner][2] == p["id"])]}
@@ -589,7 +603,10 @@ class Service:
         if name == "summary":
             return {**binding, "unit": "um", "label": p["label"], "classification": p["classification"],
                     "requirements": p.get("requirements"), "run_links": p.get("run_links", []),
-                    "instances": [self._instance(p, iid) for iid in p["instances"]]}
+                    "instances": [self._instance(p, iid) for iid in p["instances"]],
+                    **{k: p[k] for k in ("look", "decor") if k in p},
+                    **({"models": {k: {"kind": m["kind"], "label": m["label"], "size_um": models.size(m)}
+                                   for k, m in p["models"].items()}} if "models" in p else {})}
         if name == "selection":
             return self.host.selection(state.native)
         if name == "resolve":

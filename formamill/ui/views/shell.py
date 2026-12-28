@@ -807,7 +807,9 @@ class MainShell(QtCore.QObject):
         from ...agent_commands import build_candidate
         p = self.context.project()
         _, after, change = build_candidate(p, commands, desktop=desktop)
+        from ..visuals import changed_outlines
         rows = [r for r in after["parts"] if r["module_id"] in change["instances"]]
+        rows += changed_outlines(self.context.compiled(), after)[1]
         self.overlay.boxes(rows, layer="preview", role="prop", dashed=True)
         self.set_hint(ui_text("hint.staged"))
         return rows

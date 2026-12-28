@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
 from ..tokens import STUDIO
 from . import theme
-from ...render import ASPECTS, FINISHES, LONG_EDGE, PRESETS, SLOTS, VIEWS, boards, dimensions, settings, slot
+from ...render import ASPECTS, FINISHES, LIGHTS, LONG_EDGE, PRESETS, SLOTS, VIEWS, boards, dimensions, settings, slot
 from ...render.aisle import find_aisle
 from .render_session import RenderSession, copy_output
 from .render_widgets import ASSETS, Preview, combo, inspect_photo, photo_font, plain, spin, surface_swatches, title, tr
@@ -267,6 +267,8 @@ class Studio(Qt.QDialog, RenderSession):
         room = page(tr("Lighting", "灯光与布景", "燈光與佈景"))
         self.key = combo(("left", "right"), r["key"], "key")
         room.addRow(tr("Window", "窗光方向"), self.key)
+        self.light = combo(LIGHTS, r["light"], "light")
+        room.addRow(tr("Time of day", "时间", "時間"), self.light)
         self.exposure = spin(-2, 2, r["exposure"], " EV", 2)
         room.addRow(tr("Exposure", "曝光"), self.exposure)
         self.lighting = spin(0, 150, r["lighting"], " %")
@@ -650,6 +652,8 @@ class Studio(Qt.QDialog, RenderSession):
             spec["color"] = self.tint
         if self.rough.value() > self.rough.minimum():
             spec["roughness"] = self.rough.value() / 100
+        if "grain_scale" in (old := self.overrides.get(target, {})) and old["finish"] == name:
+            spec["grain_scale"] = old["grain_scale"]
         self.overrides[target] = spec
         self._summary()
 
@@ -702,7 +706,7 @@ class Studio(Qt.QDialog, RenderSession):
         self._changed()
 
     def recipe(self):
-        data = {key: getattr(self, key).currentData() for key in ("aspect", "quality", "key", "floor", "wall")}
+        data = {key: getattr(self, key).currentData() for key in ("aspect", "quality", "key", "light", "floor", "wall")}
         data["preset"] = self.presets.checkedButton().property("preset")
         data.update(lens_mm=self.lens.value(), zoom=self.zoom.value(), exposure=self.exposure.value(), lighting=self.lighting.value(),
                     views=[key for key, box in self.views.items() if box.isChecked()],

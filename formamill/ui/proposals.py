@@ -192,6 +192,9 @@ def effect_lines(consequences, lang="en"):
     if not consequences:
         return [text("prop.not_calculated", lang, what=text(f"prop.what.{w}", lang)) for w in ("sheets", "quote")]
     lines = [text("prop.envelope", lang), text("prop.effect.boards", lang, **consequences["boards"])]
+    if any(consequences.get("visual", {}).values()):
+        from . import visuals  # noqa: F401 (its strings)
+        lines.append(text("prop.effect.visual", lang, **consequences["visual"]))
     sheets = consequences.get("sheets")
     lines.append(text("prop.effect.sheets", lang, **sheets) if sheets else
                  text("prop.not_calculated", lang, what=text("prop.what.sheets", lang)))
@@ -218,8 +221,13 @@ add({f"field.{k}": v for k, v in FIELD_NAMES.items()})
 def summarize(proposal, lang="en"):
     """A one-line summary from the field diff: ``center width 1000 → 1100``."""
     from .units import format_length
-    parts = []
-    for row in proposal["change"]["fields"][:4]:
+    from .visuals import summary_parts
+    fields = proposal["change"]["fields"]
+    parts, visual = summary_parts(fields, lang)
+    parts, extra = parts[:4], max(0, len(parts) - 4)
+    rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models") and "fittings" not in row["field"]]
+    shown = 0
+    for row in rest[:4]:
         path = row["field"]
         before, after = row["before"], row["after"]
         if isinstance(before, int) and isinstance(after, int) and path[-1] in (
@@ -229,7 +237,8 @@ def summarize(proposal, lang="en"):
             continue
         field = text(f"field.{path[-1]}", lang) if f"field.{path[-1]}" in S else path[-1]
         parts.append(f"{path[1] if len(path) > 2 else path[0]} {field} {before} → {after}")
-    extra = len(proposal["change"]["fields"]) - len(parts)
+        shown += 1
+    extra += len(fields) - visual - shown
     return "; ".join(parts) + (f" (+{extra})" if extra > 0 else "")
 
 

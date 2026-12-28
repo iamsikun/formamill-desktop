@@ -58,7 +58,7 @@ class ViewportController(QtCore.QObject):
         row.setSpacing(8)
         self.views = Segmented([("3d", ""), ("plan", ""), ("elevation", "")], "3d")
         self.views.changed.connect(lambda v: self.shell.guard(lambda: self.set_view(v)))
-        self.display_seg = Segmented([("materials", ""), ("completeness", "")], "materials")
+        self.display_seg = Segmented([("materials", ""), ("realistic", ""), ("completeness", "")], "materials")
         self.display_seg.changed.connect(lambda d: self.shell.guard(lambda: self.set_display(d)))
         self.breadcrumb = label("", None)
         self.breadcrumb.setProperty("user_data", True)    # room and cabinet names
@@ -238,10 +238,10 @@ class ViewportController(QtCore.QObject):
         show = view is not None and p is not None and not engineering_mode() and self.shell.stage in ("design", "check")
         for w in (self.header, self.rail):
             w.setVisible(show)
+            if show:
+                w.raise_()               # a document opened later puts its view on top of them
         if not show:
             self.empty.hide()
-            if show:
-                w.raise_()
         self.hint.setVisible(show and not self.shell.prefs.nav_hint_dismissed)
         self.legend.setVisible(show and self.display == "completeness")
         if not show:
@@ -265,6 +265,7 @@ class ViewportController(QtCore.QObject):
             self.empty.raise_()
         compiled = ctx.compiled()
         sel = ctx.selection()
+        self._model(compiled)
         self._selection(compiled, sel)
         self._labels(p, compiled, sel)
         self._action_bar(p, compiled, sel)
@@ -539,9 +540,27 @@ class ViewportController(QtCore.QObject):
     def set_display(self, mode):
         self.display = mode
         self.display_seg.set_current(mode)
-        if mode == "materials":
+        if mode != "completeness":
             self._restore_colours()
         self.refresh()
+
+    def _model(self, compiled):
+        """Finishes, light and decor over the engine's boards. Rebuilt only when the design or the display changes; a
+        project without decor in the plain display never loads any of it."""
+        overlay = self.shell.overlay
+        show = self.display == "realistic" or self.display == "materials" and bool(
+            (compiled or {}).get("visual", {}).get("placements"))
+        if compiled is None or not show:
+            if overlay.model_key is not None:
+                overlay.clear("model")
+                overlay.model_key = None
+            return
+        key = (compiled["revision"], self.display)
+        if overlay.holds(key):
+            return
+        from ...live import batches
+        overlay.model(batches(compiled, realistic=self.display == "realistic"))
+        overlay.model_key = key
 
     def _colour_completeness(self, compiled):
         doc = App.ActiveDocument

@@ -6,6 +6,7 @@ import gzip
 import json
 from math import dist
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -20,7 +21,7 @@ from .assistant import request_local, validate_proposal
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
 from .shell import remember_project
 from .desktop_locale import DesktopLanguage, ENGLISH, LANGUAGES, board_label, chinese, local, set_language
-from .domain import add, definition, digest, encode, project, um
+from .domain import add, compile_project, definition, digest, encode, project, um
 from .fixtures import syn_box
 from .freecad_host import apply_project, new_document, read_project, reveal_headless_saved, verify_geometry
 from .nesting import REFERENCE, make_parts, plan
@@ -487,6 +488,55 @@ class Actions:
         if (shell := _shell()) is not None:
             shell.context.select([iid])
         return iid
+
+    def place_item(self, model_id):
+        """Place a decor or appliance model as one undoable step."""
+        from .ui.visuals import place_command
+        doc, p = self._active()
+        updated, _, _ = build_candidate(p, [place_command(p, compile_project(p), model_id)])
+        self._apply(doc, updated, "Place decor")
+
+    def import_model(self):
+        """Read a local OBJ, STL or GLB file in the worker, then store the simplified model in the project and place it."""
+        from .ui.strings import text as ui_words
+        from .ui.visuals import place_command
+        from .desktop_locale import language_code
+        lang = language_code()
+
+        def words(key):
+            return ui_words(key, lang)
+        doc, _ = self._active()
+        path = _file(words("vis.import"), "3D (*.glb *.obj *.stl *.GLB *.OBJ *.STL)")
+        if not path:
+            return
+        kinds = {words("vis." + k): k for k in ("decor", "appliance", "handle", "leg", "trim")}
+        kind = pick("FormaMill", words("vis.import.kind"), list(kinds))
+        if kind is None:
+            return
+        args = ["--kind", kinds[kind]]
+        if path.suffix.lower() != ".glb":        # GLB files state both: metres, Y up
+            unit = pick("FormaMill", words("vis.import.unit"), ["mm", "cm", "m", "in"])
+            up = unit and pick("FormaMill", words("vis.import.up"), ["Z", "Y"])
+            if not up:
+                return
+            args += ["--unit", unit, "--up", up.lower()]
+        temp = TemporaryDirectory()
+        target = Path(temp.name) / "model.json"
+        name = doc.Name
+
+        def place():
+            model = json.loads(target.read_text(encoding="utf-8"))
+            current, p = self._active()
+            if current.Name != name:
+                raise ValueError(local("Reopen the project and import the model again.", "请重新打开工程后再导入模型。"))
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "-", path.stem).strip("-")[:40] or "model"
+            key = next(k for k in (stem, *(f"{stem}-{n}" for n in range(2, 100))) if k not in p.get("models", {}))
+            p, compiled, _ = build_candidate(p, [{"action": "ImportModel", "id": key, "model": model}], desktop=True)
+            if model["kind"] in ("decor", "appliance"):
+                p, _, _ = build_candidate(p, [place_command(p, compiled, key)])
+            self._apply(current, p, "Import 3D model")
+
+        self._process(self._worker(), ["-m", "formamill.meshes", str(path), str(target), *args], temp=temp, success=place)
 
     def insert(self):
         if (shell := _inspector_shell()) is not None:

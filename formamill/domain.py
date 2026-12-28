@@ -9,7 +9,7 @@ from itertools import combinations
 import re
 from uuid import uuid4
 
-from . import geometry, joinery
+from . import geometry, joinery, models
 from .rules import effective_rules, hinge_count
 
 AXIS_X = (1, 0, 0)
@@ -613,7 +613,7 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
         part("top", (inner_w, inner_d, t), (t + inner_w, 0, h), (NEG_X, AXIS_Y, NEG_Z))
         if back:
             part("back", (inner_w, body_height - 2 * t, back), (t, y, toe + t), vertical)
-        if toe:
+        if toe and "leg" not in d.get("fittings", {}):      # legs stand in the open where the plinth was
             part("toe", (inner_w, toe, t), (t, min(rules["toe_setback"], y - t), 0), vertical)
         for name, z in sorted(d["shelves"].items()):
             clear = d["shelf_side_clearance"]
@@ -673,6 +673,15 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
 
     joints = _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules)
 
+    placements = []
+    if d.get("fittings"):
+        placements, counts = models.fitting_rows(iid, d, parts, point, vector)
+        for kind, quantity in counts.items():
+            purchasing.append({"item_id": f"{iid}/{kind}", "sku": None, "quantity": quantity, "status": "unresolved",
+                               "kind": kind, "module_id": iid, "model": d["fittings"][kind]["model"],
+                               **({"length_um": w} if kind == "trim" else {})})
+            issues.append({"code": "HARDWARE_MODEL_UNCONFIRMED", "subject": f"{iid}/{kind}"})
+
     for key, required in d.get("plumbing_clearances", {}).items():
         if key not in roles or not isinstance(required, list) or len(required) != 4:
             raise DesignError("Plumbing clearance requires a target board and XY rectangle.")
@@ -708,7 +717,7 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
     for role in sorted(outlines.keys() - roles):
         issues.append({"code": "OUTLINE_TARGET_MISSING", "subject": f"{iid}/{role}"})
     issues.extend(_completeness(iid, d, parts, confirmed))
-    return parts, operations, purchasing, issues, joints
+    return parts, operations, purchasing, issues, joints, placements
 
 
 def _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules):
@@ -839,10 +848,14 @@ def compile_project(p):
         joinery_rules = joinery.effective(p)
     except joinery.JoineryError as exc:
         raise DesignError(str(exc)) from exc
-    parts, operations, purchasing, issues, joints = [], [], [], [], []
+    parts, operations, purchasing, issues, joints, fittings = [], [], [], [], [], []
     for key in sorted(p["definitions"]):
         identifier(key)
         _validate_shape(p["definitions"][key])
+    try:
+        models.check_project(p)
+    except models.ModelError as exc:
+        raise DesignError(str(exc)) from exc
     scope = p["manufacturing_scope"]
     if scope is None:
         issues.append({"code": "MANUFACTURING_SCOPE_UNCONFIRMED", "subject": p["id"]})
@@ -855,8 +868,9 @@ def compile_project(p):
             d = p["definitions"][instance["definition"]]
         except KeyError as exc:
             raise DesignError(f"{iid}: definition is missing.") from exc
-        new_parts, new_operations, new_purchasing, new_issues, new_joints = _compile_instance(
+        new_parts, new_operations, new_purchasing, new_issues, new_joints, placed = _compile_instance(
             iid, instance, d, rules, joinery_rules)
+        fittings.extend(placed)
         joints.extend(new_joints)
         for row in new_parts:
             row["in_draft_scope"] = scope is None or iid in scope
@@ -869,6 +883,7 @@ def compile_project(p):
     issues.extend({"code": "PURCHASED_ITEM_UNCONFIRMED", "subject": item["source_path"], "label": item["label"]}
                   for item in classified if item["classification"] == "purchased")
     issues.append({"code": "REFERENCE_RULES_AND_MACHINE_UNAPPROVED", "subject": p["id"]})
+    visual = models.visual(p, fittings)
     rules_digest = digest(rules)
     production_identity = digest({
         "compiler": COMPILER_VERSION, "rules": p["rules_version"], "rules_digest": rules_digest,
@@ -884,7 +899,7 @@ def compile_project(p):
             "classification": p["classification"], "classified_items": classified,
             "completeness": _completeness_summary(parts),
             "production_eligible": False, "parts": parts, "operations": operations, "purchasing": purchasing,
-            "issues": issues,
+            "issues": issues, **({"visual": visual} if visual else {}),
             **({"joinery_rules": joinery_rules, "joints": joints} if joinery_rules is not None else {})}
 
 

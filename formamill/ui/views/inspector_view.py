@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtWidgets as Qt
 
 from ...desktop_locale import language_code, ui_text
 from ...freecad_host import COLORS as MATERIAL_COLORS
-from .. import inspector as model
+from .. import inspector as model, visuals
 from ..units import format_length
 from . import theme
 from .diagrams import EdgeDiagram, RunStrip, ShelfDiagram
@@ -257,6 +257,7 @@ class InspectorView(Qt.QScrollArea):
                 edit.setToolTip(ui_text("prov.confirm"))
             brief.row(ui_text(f"brief.{key}"), edit)
         self.layout_.addWidget(brief)
+        self._look_section(p, lang)
         units = Section(ui_text("ins.units"))
         seg = Segmented([(u, ui_text(f"unit.{u}")) for u in ("mm", "cm", "in")], self.shell.prefs.units)
         seg.changed.connect(self.shell.set_units)
@@ -283,6 +284,70 @@ class InspectorView(Qt.QScrollArea):
         shop.row(ui_text("ins.rates"), rates)
         self.layout_.addWidget(shop)
         self._scope_section(p, compiled)
+
+    def _choice(self, options, current, on_change, name):
+        combo = Qt.QComboBox()
+        combo.setObjectName(name)
+        combo.setSizeAdjustPolicy(Qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(8)
+        for key, caption in options:
+            combo.addItem(caption, key)
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.activated.connect(lambda _i: combo.currentData() != current and on_change(combo.currentData()))
+        return combo
+
+    def _look_section(self, p, lang):
+        v = visuals.look_view(p, lang)
+        look = Section(ui_text("vis.look"))
+        look.row(ui_text("vis.room"), self._choice(v["rooms"], v["room"], lambda k: self.apply(
+            [visuals.look_command(room=k)], "Change room"), "FMLook_room"))
+        light = Segmented(v["lights"], v["light"])
+        light.setObjectName("FMLook_light")
+        light.changed.connect(lambda k: self.apply([visuals.look_command(light=k)], "Change light"))
+        look.stack(ui_text("vis.light"), light)
+        strips = Qt.QSpinBox()
+        strips.setObjectName("FMLook_strips")
+        strips.setRange(-1, 150)
+        strips.setSuffix(" %")
+        strips.setSpecialValueText(ui_text("vis.strips.auto"))
+        strips.setValue(-1 if v["cabinet_light"] is None else v["cabinet_light"])
+        strips.editingFinished.connect(lambda: strips.value() not in (-1, v["cabinet_light"]) and self.apply(
+            [visuals.look_command(cabinet_light=strips.value())], "Change cabinet lights"))
+        look.row(ui_text("vis.strips"), strips)
+        options = visuals.finish_choices(lang)
+        for surface, caption, current in v["finishes"]:
+            look.row(caption, self._choice(options, current, lambda k, surface=surface: self.apply(
+                [visuals.finish_command(surface, k)], "Change finish"), f"FMFinish_{surface}"))
+        look.body.addWidget(label(ui_text("vis.look.hint"), "hint", wrap=True))
+        self.layout_.addWidget(look)
+        rows = visuals.item_rows(p, lang)
+        items = Section(ui_text("vis.items"), "" if rows else ui_text("vis.items.none"))
+        items.body.addWidget(label(ui_text("vis.items.hint"), "hint", wrap=True))
+        self.layout_.addWidget(items)
+        units = self.shell.prefs.units
+        for row in rows:
+            def build(section, row=row):
+                line = Qt.QHBoxLayout()
+                for i, axis in enumerate("XYZ"):
+                    def move(value, i=i):
+                        origin = list(row["origin"])
+                        origin[i] = value
+                        self.apply([visuals.move_item_command(row["id"], origin)], "Move decor")
+                    line.addWidget(self._length(axis, row["origin"][i], minimum=None, on_commit=move, show_unit=False))
+                section.body.addLayout(line)
+                for key, low, high, suffix in (("turn", 0, 359, "°"), ("scale", 10, 1000, " %")):
+                    spin = Qt.QSpinBox()
+                    spin.setObjectName(f"FMItem_{key}")
+                    spin.setRange(low, high)
+                    spin.setSuffix(suffix)
+                    spin.setValue(row[key])
+                    spin.editingFinished.connect(lambda key=key, spin=spin: spin.value() != row[key] and self.apply(
+                        [{"action": "PlaceItem", "id": row["id"], key: spin.value()}], "Edit decor"))
+                    section.row(ui_text("vis." + key), spin, stretch=False)
+                section.body.addWidget(button(ui_text("vis.remove"), link=True, callback=lambda: self.apply(
+                    [{"action": "RemoveItem", "id": row["id"]}], "Remove decor")))
+            place = " · ".join(f"{a} {format_length(row['origin'][i], units)}" for i, a in enumerate("XYZ"))
+            self._collapsible("decor." + row["id"], f"{row['name']} · {row['id']}", place, build)
 
     def _scope_section(self, p, compiled):
         section = Section(ui_text("scope.title"), ui_text("scope.sum", n=len(p.get("manufacturing_scope") or []),
@@ -423,6 +488,8 @@ class InspectorView(Qt.QScrollArea):
         materials.stack(ui_text("ins.grain"), grain)
         self.layout_.addWidget(materials)
 
+        if v["family"] not in ("panel", "worktop"):
+            self._fittings_section(p, iid)
         units = self.shell.prefs.units
 
         def build_construction(section):
@@ -470,6 +537,29 @@ class InspectorView(Qt.QScrollArea):
         for row_ in v["completeness"]:
             manufacturing.row(row_["label"], label(row_["status"], None, row_["tone"]))
         self.layout_.addWidget(manufacturing)
+
+    def _fittings_section(self, p, iid):
+        """Finish, handle, legs and trim. Collapsed to one line, so selecting a cabinet builds no extra controls."""
+        lang = language_code()
+        rows = visuals.fittings_view(p, iid, lang)
+        finishes = visuals.finish_choices(lang)
+        finish = p.get("look", {}).get("finishes", {}).get(iid, {}).get("finish", "default")
+
+        def build(section):
+            section.row(ui_text("vis.finish"), self._choice(finishes, finish, lambda k: self.apply(
+                [visuals.finish_command(iid, k)], "Change finish"), "FMFinish_cabinet"))
+            for row in rows:
+                control = self._choice(row["choices"], row["model"], lambda k, part=row["part"]: self._edit(
+                    p, iid, lambda s: visuals.fitting_command(p, iid, part, k, s), "Change fittings"), f"FMFitting_{row['part']}")
+                control.setEnabled(row["usable"] or row["model"] != "none")
+                if row["part"] == "leg" and not row["usable"]:
+                    control.setToolTip(ui_text("vis.leg.hint"))
+                section.row(ui_text("vis." + row["part"]), control)
+
+        chosen = [f"{ui_text('vis.finish')}: {dict(finishes)[finish]}"] if finish != "default" else []
+        chosen += [f"{ui_text('vis.' + r['part'])}: {dict(r['choices']).get(r['model'], r['model'])}"
+                   for r in rows if r["model"] != "none"]
+        self._collapsible("fittings", ui_text("vis.fittings"), " · ".join(chosen) or ui_text("vis.none"), build)
 
     def _collapsible(self, key, title, summary, build):
         """A section shown as a one-line summary until opened (canvas: Construction, Placement); its fields are

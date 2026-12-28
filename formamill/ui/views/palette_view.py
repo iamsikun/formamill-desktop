@@ -84,9 +84,16 @@ class Palette(Qt.QDialog):
             from ..viewport import TOOLS
             rows += [(f"tool.{k}", ui_text(f"tool.{k}"), key) for k, key, _ in TOOLS]
             rows += [(f"view.{k}", ui_text(f"view.{k}"), "") for k in ("plan", "elevation", "3d")]
-            rows += [(f"display.{k}", ui_text(f"display.{k}"), "") for k in ("materials", "completeness")]
+            rows += [(f"display.{k}", ui_text(f"display.{k}"), "") for k in ("materials", "realistic", "completeness")]
         from ..library import TEMPLATES
         rows += [(f"insert.{f}", ui_text("pal.insert", family=ui_text(f"family.{f}")), "") for f in TEMPLATES]
+        if (p := s.context.project()) is not None:
+            from .. import visuals
+            lang = language_code()
+            rows += [(f"light.{k}", ui_text("vis.set_light", name=visuals.term(k, lang)), "") for k in visuals.models.LIGHTS]
+            rows += [(f"place.{k}", ui_text("vis.place", name=name), "")
+                     for kind in ("decor", "appliance") for k, name in visuals.choices(p, kind, lang)]
+            rows.append(("cmd.import_model", ui_text("vis.import"), ""))
         for extra in self.extra_commands:
             rows.append(extra())
         return rows
@@ -117,6 +124,13 @@ class Palette(Qt.QDialog):
             s.viewport.set_view(cid.split(".", 1)[1])
         elif cid.startswith("display."):
             s.viewport.set_display(cid.split(".", 1)[1])
+        elif cid.startswith("light."):
+            from ..visuals import look_command
+            s.apply_commands([look_command(light=cid.split(".", 1)[1])], "Change light")
+        elif cid.startswith("place."):
+            s.actions.place_item(cid.split(".", 1)[1])
+        elif cid == "cmd.import_model":
+            s.actions.import_model()
         elif cid.startswith("insert."):
             s.actions.insert_family(cid.split(".", 1)[1])
         else:

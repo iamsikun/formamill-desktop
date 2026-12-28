@@ -151,7 +151,8 @@ def render(compiled, options, output, *, device="auto", artwork=None, sample=Non
     rows = boards(compiled)
     from .aisle import find_aisle
     aisle = find_aisle(rows) if "focus" not in recipe and "canvas_view" not in recipe else None
-    layout = Layout(rows, recipe.get("focus"), recipe["isolate"], recipe.get("canvas_view"), aisle)
+    layout = Layout(rows, recipe.get("focus"), recipe["isolate"], recipe.get("canvas_view"), aisle,
+                    [r for r in compiled.get("visual", {}).get("placements", []) if r["part"] == "leg"])
     rows = layout.rows
     size = dimensions(recipe)
     gpu = device == "cuda" or (device == "auto" and dr.has_backend(dr.JitBackend.CUDA))

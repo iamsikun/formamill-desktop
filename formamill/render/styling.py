@@ -215,6 +215,7 @@ def architecture(scene, wall):
         for z in (0, ceiling - .045):
             scene.box("ink", (x - panel / 2, wall - .123, z), (panel, .10, .045), .002)
         # Reflect a broad patch of daylight from the outdoor plate.
+        scene.roles[f"area{len(scene.lights)}"] = "outside"
         scene.area([x, wall - .155, ceiling * .5], [0, 1, 0], (panel * .97, ceiling * .99),
                    1.6, [1., 1., 1.], .5, transparent=True)
         scene.staging.append("courtyard window")
@@ -225,6 +226,7 @@ def architecture(scene, wall):
             scene.box("walnut", (x + side * .042 * j - .016, wall - .048, 0), (.032, .047, ceiling),
                       .003, grain="z")
         scene.box("brass", (x - side * .048 - .005, wall - .06, 0), (.01, .06, ceiling), .002)
+        scene.roles[f"area{len(scene.lights)}"] = "accent"
         scene.area([x - side * .07, wall - .045, ceiling / 2], [-side, 1, 0],
                    (.018, ceiling * .98), 52, [1., .58, .26], .5)
         scene.staging.append("reeded wall")
@@ -237,9 +239,11 @@ def architecture(scene, wall):
     scene.staging.append("framed print")
 
 
-def decorate(scene, depth):
+def decorate(scene, depth, surfaces=True):
     layout = scene.layout
     architecture(scene, depth)
+    if not surfaces:          # the person placed their own decor, so do not add more on the shelves
+        return
     before = {surface: len(shapes) for surface, shapes in scene.groups.items()}
     # Place objects only on flat, uninterrupted surfaces with known headroom.
     bounds = {r["part_id"]: layout.bounds([r]) for r in layout.rows}

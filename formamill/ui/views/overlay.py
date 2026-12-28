@@ -11,7 +11,7 @@ import FreeCADGui as Gui
 from .. import tokens
 from . import theme
 
-LAYERS = ("selection", "old", "preview", "labels", "markers")
+LAYERS = ("model", "selection", "old", "preview", "labels", "markers")
 
 
 def corners(row):
@@ -39,6 +39,11 @@ class Overlay:
         self.root = None
         self.layers = {}
         self.graph = None
+        self.model_key = None        # what the "model" layer shows; None when it is empty
+
+    def holds(self, key):
+        """Whether the model layer of the view on screen already shows ``key`` (each document has its own view)."""
+        return self.model_key == key and self._ensure() is not None and self.model_key == key
 
     def _coin(self):
         from pivy import coin
@@ -73,6 +78,7 @@ class Overlay:
         pick.style = coin.SoPickStyle.UNPICKABLE
         self.root.addChild(pick)
         self.layers = {}
+        self.model_key = None
         for name in LAYERS:
             layer = coin.SoSeparator()
             self.root.addChild(layer)
@@ -93,7 +99,7 @@ class Overlay:
                 self.graph.removeChild(self.root)
             except Exception:
                 pass
-        self.root, self.graph, self.layers = None, None, {}
+        self.root, self.graph, self.layers, self.model_key = None, None, {}, None
 
     def _style(self, coin, role, dashed, width=1.6):
         sep = coin.SoSeparator()
@@ -143,6 +149,50 @@ class Overlay:
                 sep.addChild(box)
         self.layers[layer].addChild(sep)
         return len(rows)
+
+    def model(self, batches):
+        """Draw finishes, fittings and decor in front of the engine's boards. The light is already in the colours, so
+        this is static geometry the graphics card keeps: turning the view costs no Python."""
+        coin = self._ensure()
+        if coin is None:
+            return 0
+        self.clear("model")
+        root = coin.SoSeparator()
+        offset = coin.SoPolygonOffset()  # ours covers the engine's face of the same board instead of flickering with it
+        offset.factor, offset.units = -1.0, -1.0
+        unlit = coin.SoLightModel()
+        unlit.model = coin.SoLightModel.BASE_COLOR
+        root.addChild(offset)
+        root.addChild(unlit)
+        for batch in batches:
+            from ...live import texture
+            group = coin.SoSeparator()
+            if batch["floor"]:           # seen from below, the floor disappears
+                hints = coin.SoShapeHints()
+                hints.vertexOrdering = coin.SoShapeHints.COUNTERCLOCKWISE
+                hints.shapeType = coin.SoShapeHints.SOLID
+                group.addChild(hints)
+            count = len(batch["points"])
+            data = coin.SoVertexProperty()
+            data.vertex.setValues(0, count, batch["points"].tolist())
+            c = batch["colours"]
+            packed = (c[:, 0] << 24) | (c[:, 1] << 16) | (c[:, 2] << 8) | 255
+            data.orderedRGBA.setValues(0, count, packed.view("int32").tolist())      # pivy reads a C long: 32 bits on Windows
+            data.materialBinding = coin.SoVertexProperty.PER_VERTEX
+            if batch["uv"] is not None:
+                width, height, pixels = texture(batch["surface"])
+                image = coin.SoTexture2()
+                image.image.setValue(coin.SbVec2s(width, height), 3, pixels)
+                image.model = coin.SoTexture2.MODULATE
+                group.addChild(image)
+                data.texCoord.setValues(0, count, batch["uv"].tolist())
+            faces = coin.SoFaceSet()
+            faces.numVertices.setValues(0, count // 3, [3] * (count // 3))
+            faces.vertexProperty = data
+            group.addChild(faces)
+            root.addChild(group)
+        self.layers["model"].addChild(root)
+        return len(batches)
 
     def dimension(self, start, end, text_value, *, offset=40, role="text", size=13, layer="labels", kind="x"):
         """A dimension label between two points (mm), drawn by the engine's SoDatumLabel."""

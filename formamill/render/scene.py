@@ -8,8 +8,10 @@ import math
 import mitsuba as mi
 import numpy as np
 
-from .materials import Materials, Surface, finish, rgb, texture_uv
+from .materials import Materials, Surface, finish, named, rgb, texture_uv
+from .palette import LAMPS, TEXTURES, TIMES
 from .solids import board_mesh, mesh, rounded_box
+from .surfaces import model_uv
 
 
 class Scene:
@@ -18,6 +20,7 @@ class Scene:
         self.materials = Materials(artwork, sample, recipe.get("sample_width_mm"))
         self.groups = defaultdict(list)
         self.lights = {}
+        self.roles = {}
         self.planes = {}
         self.ceiling = {}
         self.trusses = []
@@ -35,8 +38,49 @@ class Scene:
             self.finishes[row["part_id"]] = surface.name
             self.groups[surface].append((pos @ layout.axes.T - layout.origin, normals @ layout.axes.T,
                                          texture_uv(surface, uv, row["part_id"], self.materials.sample_size)))
+        self.items = []
+        self.lamps = []
+        self.visual = compiled.get("visual") or {}
+        shown = {r["module_id"] for r in layout.rows}
+        for _, shapes in self._placed(lambda row: row["part"] != "item" and row["module_id"] in shown):
+            for surface, element in shapes:
+                self.groups[surface].append(element)
         # Product-only pass uses these very same triangles, before the removable set is built.
         self.product = [p for shapes in self.groups.values() for p, n, uv in shapes]
+
+    def _placed(self, wanted):
+        """Fittings or decor from the project, in scene coordinates."""
+        rows = [r for r in self.visual.get("placements", ()) if wanted(r)]
+        if not rows:
+            return []
+        from ..meshes import placed
+        axes = self.layout.axes.T
+        result = []
+        for row, shapes in placed({**self.visual, "placements": rows}):
+            out = []
+            for name, pos, normal, local in shapes:
+                surface = named(name)
+                uv = model_uv(local) if surface.name in TEXTURES else np.zeros((len(pos), 2))
+                out.append((surface, (pos / 1000 @ axes - self.layout.origin, normal @ axes,
+                                      texture_uv(surface, uv, row["id"]))))
+            result.append((row, out))
+        return result
+
+    def furnish(self):
+        """The project's own decor. It is part of the set, not of the product."""
+        if self.recipe["isolate"]:
+            return
+        for row, shapes in self._placed(lambda row: row["part"] == "item"):
+            low = np.min([e[0].min(axis=0) for _, e in shapes], axis=0)
+            high = np.max([e[0].max(axis=0) for _, e in shapes], axis=0)
+            self.items.append(row["id"])
+            for surface, element in shapes:
+                self.groups[surface].append(element)
+                self.props.append(element[0])
+            if drop := LAMPS.get(row["model"]):
+                self.lamps.append((low, high, drop))
+        if self.items:
+            self.staging.append(f"project decor × {len(self.items)}")
 
     def box(self, name, corner, size, radius=0, *, grain="y"):
         radius = min(radius, min(size) * .3)
@@ -123,6 +167,30 @@ class Scene:
         return mi.load_dict({"type": "scene", "product": shape, "sky": {"type": "constant", "radiance": 1.}})
 
 
+def time_of_day(scene):
+    """Shift the set's lighting. Midday leaves every light exactly as staged."""
+    light = scene.recipe["light"]
+    if light not in TIMES:
+        return
+    key, sky, outside, lamps = TIMES[light]
+    for name, spec in scene.lights.items():
+        role = scene.roles.get(name)
+        if role == "accent":
+            continue
+        emitter = spec.get("emitter", spec)
+        gain, tint = key if role == "key" else (outside, sky[1]) if role == "outside" else sky
+        emitter["radiance"] = rgb(np.asarray(emitter["radiance"]["value"]) * gain * tint)
+    if lamps:
+        for low, high, drop in scene.lamps:
+            centre = (low + high) / 2
+            centre[2] = high[2] - drop * (high[2] - low[2])
+            width = .5 * min(high[0] - low[0], high[1] - low[1])
+            for down in (-1, 1):
+                scene.area(centre + [0, 0, .01 * down], [0, 0, down], (width, width), 24, [1., .66, .38], .5,
+                           transparent=True)
+    scene.staging.append(f"{light} light")
+
+
 def accent_lights(scene):
     layout = scene.layout
     intensity = scene.recipe["lighting"] / 100
@@ -154,6 +222,7 @@ def accent_lights(scene):
             if any(a[2] < centre[2] <= b[2] + .025 and np.all(a[:2] < centre[:2]) and
                    np.all(centre[:2] < b[:2]) for a, b in bounds.values()):
                 continue
+            scene.roles[f"area{len(scene.lights)}"] = "accent"
             scene.area(centre, [0, 0, -1], length, (104 if under else 66) * intensity, [1., .65, .37], .85)
             count += 1
     if count:
@@ -173,6 +242,7 @@ def stage(scene):
     scene.plane(recipe["floor"], 0, 10 * span)
     scene.box(wall, (-10 * span, depth, -4 * span), (20 * span, .08, 16 * span))
     scene.staging += ["floor", "backdrop"]
+    scene.furnish()
     # Close the far end of the set. With a wide lens at an oblique angle a corner ray can
     # run parallel to the rear wall. Keep the return beyond the diffusers and away from the eye.
     angle = recipe.get("angle", layout.angle())
@@ -184,7 +254,7 @@ def stage(scene):
         scene.box(wall, (-10 * span, depth - .012, .001), (20 * span, .012, .075), .001)
         if recipe["decor"]:
             from .styling import decorate
-            decorate(scene, depth)
+            decorate(scene, depth, surfaces=not scene.items)
         if h > 1.6 and h / span > .32:
             ceiling = scene.ceiling_height
             scene.plane("plaster", ceiling, 8 * span, down=True)
@@ -211,4 +281,6 @@ def stage(scene):
                [side, .7, -.25], (span * 1.2, span * .8), 1.68, [.83, .92, 1.], 2., transparent=True)
     scene.lights["sky"] = {"type": "constant", "radiance": rgb([.29, .32, .36] if not boutique
                                                                else [.105, .115, .138]), "sampling_weight": 2.}
+    scene.roles[f"area{len(scene.lights) - 3}"] = "key"
     accent_lights(scene)
+    time_of_day(scene)

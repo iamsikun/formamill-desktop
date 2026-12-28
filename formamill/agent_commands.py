@@ -4,8 +4,9 @@ from copy import deepcopy
 from decimal import Decimal
 import re
 
+from . import models
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
-from .domain import DesignError, add, compile_project, definition, detach, duplicate, integer, resize_run, um
+from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um
 
 MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_DARK_18", "REF_BLUE_18")
 DIMENSIONS = ("width", "depth", "height", "thickness")
@@ -50,6 +51,31 @@ OPERATION = record({
     "face": choices("front", "back"), "at": array(VALUE, 2, 2), "size": array(VALUE, 1, 2), "depth": VALUE,
 })
 REQUIREMENTS = record({}, {key: {"type": "string", "maxLength": 500} for key in BRIEF_FIELDS})
+FINISH = {"type": "string", "minLength": 2, "maxLength": 32,
+          "description": "A listed finish or #RRGGBB. command_schema for a visual command lists them."}
+PROFILE = array(array(VALUE, 2, 2), 3, models.MAX_POINTS)
+SHAPE = record({"shape": choices(*models.SHAPES)}, {
+    "size": POINT, "radius": VALUE, "radius_top": VALUE, "height": VALUE, "round": VALUE, "profile": PROFILE,
+    "path": array(POINT, 2, models.MAX_POINTS), "at": POINT, "rotate": array(number(-360, 360, "number"), 3, 3),
+    "finish": FINISH, "cut": BOOL})
+SIDES = ("left", "right", "front", "top")
+# Looks, fittings and decor. They never change a board, so their sizes are not manufacturing measurements.
+VISUAL_COMMANDS = {
+    "DefineModel": ({"id": ID, "label": {**TEXT, "maxLength": 120}, "kind": choices(*models.KINDS), "unit": UNIT,
+                     "shapes": array(SHAPE, 1, models.MAX_SHAPES)}, {}),
+    "RemoveModel": ({"id": ID}, {}),
+    "SetFitting": ({**TARGET, "part": choices(*models.FITTINGS), "model": {**ID, "description": "A model ID, or none."}},
+                   {**SCOPE, "finish": FINISH}),
+    "PlaceItem": ({"id": ID}, {"model": ID, "position": POINT, "unit": UNIT, "beside": ID, "side": choices(*SIDES),
+                               "turn": number(0, 359), "scale": number(10, 1000), "finish": FINISH}),
+    "RemoveItem": ({"id": ID}, {}),
+    "SetLook": ({}, {"room": choices(*models.ROOMS), "light": choices(*models.LIGHTS), "cabinet_light": number(0, 150)}),
+    "SetFinish": ({"surface": {**ID, "maxLength": 160,
+                               "description": "fronts, body, counter, a material SKU, cabinet ID or part ID."},
+                   "finish": choices(*models.FINISH_NAMES, "default")},
+                  {"color": {"type": "string", "minLength": 7, "maxLength": 7}, "roughness": number(.05, 1, "number"),
+                   "grain_scale": number(.25, 4, "number")}),
+}
 COMMANDS = {
     "SetDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
     "AdjustDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
@@ -79,6 +105,7 @@ COMMANDS = {
     "SetMachining": ({**TARGET, "board": ID, "unit": UNIT, "operations": array(OPERATION, 0, 24)}, SCOPE),
     "SetRequirements": ({"fields": REQUIREMENTS}, {}),
     "SetManufacturingScope": ({"targets": array(ID)}, {}),
+    **VISUAL_COMMANDS,
 }
 COMMAND_SCHEMA = {"anyOf": [record({"action": choices(action), **required}, optional)
                             for action, (required, optional) in COMMANDS.items()]}
@@ -89,12 +116,15 @@ DESKTOP_COMMANDS = {
     "SetStockProfile": ({"width": VALUE, "height": VALUE, "trim": VALUE, "kerf": VALUE, "unit": UNIT}, {}),
     "SetQuoteRates": ({"rates": {"type": "object", "additionalProperties": {
         "type": "object", "additionalProperties": RATE}}}, {}),
+    # A model read from a local file. Agents cannot open files, so only the FormaMill window can send one.
+    "ImportModel": ({"id": ID, "model": {"type": "object"}}, {}),
 }
 DESKTOP_ONLY = frozenset(DESKTOP_COMMANDS)
 DESKTOP_SCHEMA = {"anyOf": [*COMMAND_SCHEMA["anyOf"], *(record({"action": choices(action), **required}, optional)
                                                           for action, (required, optional) in DESKTOP_COMMANDS.items())]}
 # Keys whose numbers are lengths. Each needs an explicit unit on the same command.
-LENGTH_KEYS = ("value", "width", "depth", "height", "position", "operations", "trim", "kerf")
+LENGTH_KEYS = ("value", "width", "depth", "height", "position", "operations", "trim", "kerf",
+               "shapes")
 # Changes that alter what is released for manufacture. Never inferred by a model or
 # accepted from an external client; a local request must name the scope explicitly.
 HIGH_RISK = frozenset({"SetManufacturingScope"})
@@ -102,9 +132,9 @@ EDIT_INTENT = re.compile(
     r"\b(?:set|change|make|widen|narrow|raise|lower|increase|reduce|decrease|add|remove|delete|insert|create"
     r"|move|rotate|turn|mirror|flip|copy|duplicate|detach|align|resize|replace|swap|switch|use|apply|update"
     r"|adjust|match|put|place|keep|convert|extend|shorten|shrink|enlarge|edit|modify|give|split|equali[sz]e"
-    r"|include|exclude|scope|fit|install|fill)\w*"
+    r"|include|exclude|scope|fit|install|fill|design|decorate|furnish|light|brighten|dim|paint|style|import)\w*"
     r"|\d\s*(?:mm|cm|in(?:ch(?:es)?)?|millimet|centimet|毫米|公厘|厘米|公分|英寸)(?![a-z])"
-    r"|改|换|设|加|减|删|移|建|添|增|调|镜像|旋转|复制|对齐|放|装|变成|做成|匹配|拆|缩|扩|替|用|包含|排除",
+    r"|改|换|设|加|减|删|移|建|添|增|调|镜像|旋转|复制|对齐|放|装|变成|做成|设计|設計|布置|佈置|灯光|燈光|匹配|拆|缩|扩|替|用|包含|排除",
     re.I,
 )
 SCOPE_INTENT = re.compile(
@@ -219,6 +249,11 @@ def _instance_shape(p, iid):
 
 def _delete(p, iid):
     del p["instances"][iid]
+    if finishes := p.get("look", {}).get("finishes"):
+        for key in [k for k in finishes if k == iid or k.startswith(iid + "/")]:
+            del finishes[key]
+        _drop_empty(p["look"], "finishes")
+        _drop_empty(p, "look")
     if p["manufacturing_scope"] is not None:
         p["manufacturing_scope"] = [other for other in p["manufacturing_scope"] if other != iid]
     keep = []
@@ -233,8 +268,142 @@ def _delete(p, iid):
         p["run_links"] = keep
 
 
+def _um_shape(row, unit):
+    out = {}
+    for key, value in row.items():
+        if key in ("shape", "rotate", "finish", "cut"):
+            out[key] = value
+        elif key in ("profile", "path"):
+            out[key] = [[um(n, unit) for n in point] for point in value]
+        else:
+            out[key] = [um(n, unit) for n in value] if isinstance(value, list) else um(value, unit)
+    return out
+
+
+def _models_in_use(p):
+    return ({item["model"] for item in p.get("decor", {}).values()}
+            | {f["model"] for d in p["definitions"].values() for f in d.get("fittings", {}).values()})
+
+
+def _beside(p, model, cmd, turn, scale):
+    """A position next to a cabinet, so an agent can say where something goes instead of computing it."""
+    if "side" not in cmd:
+        raise DesignError("Say which side of the cabinet: left, right, front or top.")
+    _require_targets(p, [cmd["beside"]])
+    rows = [r for r in compile_project(p)["parts"] if r["module_id"] == cmd["beside"]]
+    boxes = [_occupied_box(r) for r in rows]
+    low = [min(b[k][0] for b in boxes) for k in range(3)]
+    high = [max(b[k][1] for b in boxes) for k in range(3)]
+    a, b = models.bounds(model)
+    axes = models._turned(turn)
+    ends = [[sum((a, b)[i >> j & 1][j] * axes[j][k] for j in range(3)) * scale / 100 for i in range(8)] for k in range(3)]
+    least, most = [min(v) for v in ends], [max(v) for v in ends]
+    gap, side = 20_000, cmd["side"]
+    x, y = ((low[k] + high[k]) / 2 - (least[k] + most[k]) / 2 for k in (0, 1))
+    z = 0
+    if side == "left":
+        x = low[0] - gap - most[0]
+    elif side == "right":
+        x = high[0] + gap - least[0]
+    elif side == "front":
+        y = low[1] - 400_000 - most[1]
+    else:
+        z = high[2] - least[2]
+    return [round(x), round(y), round(z)]
+
+
+def _drop_empty(p, *keys):
+    """An unused visual field is removed, so undoing a look by hand also restores the original revision."""
+    for key in keys:
+        if key in p and not p[key]:
+            del p[key]
+
+
+def _apply_visual(p, cmd):
+    action = cmd["action"]
+    if action in ("DefineModel", "ImportModel"):
+        key = cmd["id"]
+        if key.startswith("std."):
+            raise DesignError("The std. prefix belongs to built-in models. Choose another ID.")
+        model = cmd["model"] if action == "ImportModel" else {
+            "kind": cmd["kind"], "label": cmd["label"], "shapes": [_um_shape(s, cmd["unit"]) for s in cmd["shapes"]]}
+        models.check_model(key, model)
+        from .meshes import build
+        build(model)                       # refuses a recipe that leaves no solid
+        p.setdefault("models", {})[key] = deepcopy(model)
+    elif action == "RemoveModel":
+        if cmd["id"] not in p.get("models", {}):
+            raise DesignError("Choose a model defined in this project.")
+        if cmd["id"] in _models_in_use(p):
+            raise DesignError("This model is still used. Remove its items and fittings first.")
+        del p["models"][cmd["id"]]
+        _drop_empty(p, "models")
+    elif action == "SetFitting":
+        if _instance_shape(p, cmd["target"])["family"] in {"panel", "worktop"}:
+            raise DesignError("A loose board has no handles, legs or trim.")
+        d = _shape(p, cmd["target"], cmd.get("scope"))
+        fittings = d.setdefault("fittings", {})
+        if cmd["model"] == "none":
+            fittings.pop(cmd["part"], None)
+        else:
+            if models.lookup(p, cmd["model"])["kind"] != cmd["part"]:
+                raise DesignError(f"{cmd['model']} is not a {cmd['part']}.")
+            if cmd["part"] == "handle" and not (d["doors"] or d["drawers"]):
+                raise DesignError("Add doors or drawers before choosing a handle.")
+            if cmd["part"] == "leg" and not d["toe"]:
+                raise DesignError("Legs fill the toe space. Set a toe height with SetConstruction first.")
+            fittings[cmd["part"]] = {"model": cmd["model"], **({"finish": cmd["finish"]} if "finish" in cmd else {})}
+        if not fittings:
+            del d["fittings"]
+    elif action == "PlaceItem":
+        items = p.setdefault("decor", {})
+        old = items.get(cmd["id"])
+        if old is None and "model" not in cmd:
+            raise DesignError("Choose a model for a new item.")
+        item = {**(old or {"turn": 0, "scale": 100, "origin": None}),
+                **{k: cmd[k] for k in ("model", "turn", "scale", "finish") if k in cmd}}
+        model = models.lookup(p, item["model"])
+        if "beside" in cmd and "position" in cmd:
+            raise DesignError("Give a position or a cabinet to stand beside, not both.")
+        if "beside" in cmd:
+            item["origin"] = _beside(p, model, cmd, item["turn"], item["scale"])
+        elif "position" in cmd:
+            item["origin"] = _point(cmd["position"], cmd["unit"])
+        elif item["origin"] is None:
+            raise DesignError("Say where the item goes: a position, or a cabinet to stand beside.")
+        items[cmd["id"]] = item
+    elif action == "RemoveItem":
+        if cmd["id"] not in p.get("decor", {}):
+            raise DesignError("Choose an existing decor item.")
+        del p["decor"][cmd["id"]]
+        _drop_empty(p, "decor")
+    elif action == "SetLook":
+        values = {k: cmd[k] for k in ("room", "light", "cabinet_light") if k in cmd}
+        if not values:
+            raise DesignError("Choose a room, a light or a cabinet light level.")
+        p.setdefault("look", {}).update(values)
+    elif action == "SetFinish":
+        look = p.setdefault("look", {})
+        finishes = look.setdefault("finishes", {})
+        if cmd["finish"] == "default":
+            finishes.pop(cmd["surface"], None)
+        else:
+            from .render import finish_targets
+            if cmd["surface"] not in finish_targets(compile_project(p)):
+                raise DesignError("Choose fronts, body, counter, or a current material, cabinet or part ID.")
+            finishes[cmd["surface"]] = {k: cmd[k] for k in ("finish", "color", "roughness", "grain_scale") if k in cmd}
+        _drop_empty(look, "finishes")
+        _drop_empty(p, "look")
+
+
 def _apply(p, cmd, facts):
     action = cmd["action"]
+    if action in VISUAL_COMMANDS or action == "ImportModel":
+        try:
+            _apply_visual(p, cmd)
+        except models.ModelError as exc:
+            raise DesignError(str(exc)) from exc
+        return
     iid = cmd.get("target")
     ids = cmd.get("targets", [])
     _require_targets(p, [iid] if iid is not None else ids)
@@ -407,6 +576,15 @@ def issue_diff(before, after):
             "changed": rows({k: n for k, n in added.items() if k[:3] in prior_keys and not worsened(k)})}
 
 
+def _brief(value):
+    """Imported geometry is described by its size in a diff, never sent as data."""
+    if isinstance(value, dict) and "mesh" in value:
+        return {**value, "mesh": {"size": value["mesh"]["size"], "triangles": sum(n for _, n in value["mesh"]["groups"])}}
+    if isinstance(value, dict) and any(isinstance(v, dict) and "mesh" in v for v in value.values()):
+        return {k: _brief(v) for k, v in value.items()}
+    return value
+
+
 def describe_change(prior, next_project, before, after):
     fields = []
 
@@ -417,7 +595,7 @@ def describe_change(prior, next_project, before, after):
             for key in sorted(a.keys() | b.keys()):
                 diff([*path, key], a.get(key), b.get(key))
         else:
-            fields.append({"field": path, "before": a, "after": b})
+            fields.append({"field": path, "before": _brief(a), "after": _brief(b)})
 
     diff([], prior, next_project)
     a = {row["part_id"]: row for row in before["parts"]}
@@ -439,7 +617,7 @@ def build_candidate(project, commands, *, allowed_measurements=None, desktop=Fal
     facts = []
     for cmd in commands:
         require_units(cmd)
-        if allowed_measurements is not None and any(key in cmd for key in LENGTH_KEYS):
+        if allowed_measurements is not None and cmd["action"] not in VISUAL_COMMANDS and any(key in cmd for key in LENGTH_KEYS):
             values = [cmd[k] for k in ("value", "width", "depth", "height") if k in cmd]
             values += cmd.get("position", [])
             for op in cmd.get("operations", []):

@@ -20,4 +20,13 @@ LABELS = {
     "white": ("White", "白色", "白色"), "taupe": ("Taupe", "灰褐色", "灰褐色"),
     "sage": ("Sage", "鼠尾草绿", "鼠尾草綠"), "graphite": ("Graphite", "石墨灰", "石墨灰"),
     "blue": ("Blue", "雾蓝", "霧藍"), "brass": ("Brass", "黄铜", "黃銅"),
+    "ash": ("Ash", "白蜡木", "梣木"), "wenge": ("Wenge", "鸡翅木", "雞翅木"),
+    "black-marble": ("Black marble", "黑色大理石", "黑色大理石"), "forest": ("Forest green", "森林绿", "森林綠"),
+    "navy": ("Navy", "藏青", "藏青"), "terracotta": ("Terracotta", "陶土色", "陶土色"),
+    "blush": ("Blush", "浅粉", "淺粉"), "concrete": ("Concrete", "混凝土", "混凝土"),
+    "linen": ("Linen", "亚麻", "亞麻"), "charcoal-fabric": ("Charcoal fabric", "炭灰布艺", "炭灰布料"),
+    "copper": ("Copper", "红铜", "紅銅"), "chrome": ("Chrome", "镀铬", "鍍鉻"), "steel": ("Brushed steel", "拉丝钢", "拉絲鋼"),
+    "black-metal": ("Black metal", "黑色金属", "黑色金屬"),
+    "morning": ("Morning", "清晨", "清晨"), "noon": ("Midday", "正午", "正午"),
+    "evening": ("Evening", "傍晚", "傍晚"), "night": ("Night", "夜晚", "夜晚"),
 }

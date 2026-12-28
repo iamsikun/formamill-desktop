@@ -15,6 +15,14 @@ SURFACES = {
     "ceramic": ((.64, .60, .51), .22, 0), "print": ((1., 1., 1.), .8, 0),
     "plaster": ((.77, .746, .702), .87, 0), "linen": ((.64, .58, .49), .8, 0),
     "garden": ((1., 1., 1.), 1., 0),
+    # More finishes from the same bundled images, so they add no download size.
+    "ash": ((1.55, 1.62, 1.72), .45, 0), "wenge": ((.24, .20, .19), .40, 0),
+    "black-marble": ((.055, .057, .062), .13, 0), "forest": ((.035, .085, .048), .42, 0),
+    "navy": ((.022, .040, .098), .36, 0), "terracotta": ((.42, .155, .082), .62, 0),
+    "blush": ((.62, .40, .345), .44, 0), "concrete": ((.36, .355, .34), .82, 0),
+    "charcoal-fabric": ((.052, .054, .060), .93, 0), "copper": ((.80, .42, .27), .24, .92),
+    "chrome": ((.78, .79, .80), .07, 1.), "steel": ((.52, .52, .51), .30, .92),
+    "black-metal": ((.025, .025, .027), .38, .55),
     "beam": ((.305, .26, .224), .48, 0),
 }
 # One UV tile in metres. The stone is laid out as a wide slab.
@@ -23,7 +31,16 @@ TEXTURES = {
     "planks": ("wooden_floor_02", 1.942), "parquet": ("herringbone_parquet", 3.4),
     "marble": ("Marble005_1K-JPG", 2.4),
     "beam": ("walnut_veneer", 1.8),
+    "ash": ("oak_veneer_01", 1.83), "wenge": ("walnut_veneer", 1.8), "black-marble": ("Marble005_1K-JPG", 2.4),
 }
 BY_SKU = {"REF_OAK_18": "oak", "REF_DARK_18": "graphite", "REF_WHITE_18": "ivory",
           "REF_BLUE_18": "blue", "REF_STONE_20": "marble", "REF_GLASS_6": "glass",
           "REF_DRAWER_12": "oak", "REF_DRAWER_BOTTOM_6": "oak"}
+# The light opening of a built-in lamp, as a fraction of its height from the top.
+LAMPS = {"std.floor-lamp": .19, "std.table-lamp": .42, "std.pendant": .97}
+# Time of day: strength and tint of the key, the sky and fill, then the view outside, then whether lamps are lit.
+TIMES = {
+    "morning": ((.92, (1.04, .95, .84)), (.92, (1., .98, .98)), 1., False),
+    "evening": ((.42, (1.14, .80, .52)), (.42, (1.02, .92, 1.02)), .15, True),
+    "night": ((.045, (.62, .78, 1.2)), (.13, (.62, .80, 1.35)), .03, True),
+}

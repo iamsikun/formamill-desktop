@@ -24,7 +24,7 @@ def intervals(lower, upper, ray):
 
 
 class Layout:
-    def __init__(self, rows, focus=None, isolate=False, canvas=None, aisle=None):
+    def __init__(self, rows, focus=None, isolate=False, canvas=None, aisle=None, legs=()):
         self.focus = focus
         self.canvas = canvas
         self.aisle = aisle
@@ -62,6 +62,10 @@ class Layout:
         world = {r["part_id"]: corners(r) @ self.axes.T for r in self.rows}
         points = np.vstack(list(world.values()))
         lo, hi = points.min(0), points.max(0)
+        shown = {r["module_id"] for r in self.rows}
+        for leg in legs:                 # a cabinet on legs stands on them, not on its lowest board
+            if leg["module_id"] in shown:
+                lo[2] = min(lo[2], leg["origin"][2] / 1e6)
         self.origin = np.array([(lo[0] + hi[0]) / 2, lo[1], lo[2]])
         self.span = hi - lo
         self.points = {k: v - self.origin for k, v in world.items()}

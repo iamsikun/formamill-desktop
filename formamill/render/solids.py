@@ -128,7 +128,7 @@ def _triangles(tri, grain, size, radius, raw=None):
     return positions, n, uv
 
 
-def board_mesh(row, operations):
+def board_mesh(row, operations, *, bevel=True):
     axes = np.asarray(row["axes"])
     size = np.asarray(row["finished"]) / 1000
     if not np.array_equal(axes @ axes.T, np.eye(3)):
@@ -145,7 +145,7 @@ def board_mesh(row, operations):
             tri = tri[:, ::-1]
         pos, normals, uv = _triangles(tri, grain, size, 0)
     else:
-        solid, radius = board_solid(row, operations)
+        solid, radius = board_solid(row, operations, bevel=bevel)
         pos, normals, uv = mesh(solid, size=size, radius=radius, grain=grain)
     # The compiler already re-expresses mirrored operations and board axes. Don't mirror again.
     if np.linalg.det(axes) < 0:

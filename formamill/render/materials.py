@@ -1,7 +1,6 @@
 """Small offline material library. All colour constants are linear RGB unless marked sRGB."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
@@ -10,54 +9,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..domain import DesignError
-from . import slot
-from .palette import BY_SKU, SURFACES, TEXTURES
-
-ASSETS = Path(__file__).with_name("assets")
-
-
-@dataclass(frozen=True)
-class Surface:
-    name: str
-    color: tuple | None = None
-    roughness: float | None = None
-
-
-def linear(x):
-    return np.where(x < .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4)
-
-
-def finish(row, swatches, overrides):
-    sku = row["material"]
-    if sku == "REF_GLASS_6":
-        return Surface("glass")
-    for key in (row["part_id"], row["module_id"], sku, slot(row)):
-        if key in overrides:
-            spec = overrides[key]
-            rgb = None
-            if "color" in spec:
-                rgb = tuple(linear(np.asarray(list(bytes.fromhex(spec["color"][1:]))) / 255))
-            return Surface(spec["finish"], rgb, spec.get("roughness"))
-    if sku in swatches:
-        rgb = swatches[sku]
-        if not isinstance(rgb, (list, tuple)) or len(rgb) != 3 or any(
-                type(n) not in (int, float) or not 0 <= n <= 1 for n in rgb):
-            raise DesignError(f"Invalid visual swatch for {sku}.")
-        return Surface(BY_SKU.get(sku, "plain"), tuple(rgb))
-    return Surface(BY_SKU.get(sku, "plain"))
-
-
-def texture_uv(surface, uv, identifier, sample_size=None):
-    if surface.name not in TEXTURES and surface.name != "sample":
-        return uv
-    # Stable cuts on the same sheet, including user-provided swatches.
-    offset = np.frombuffer(sha256(identifier.encode()).digest()[:2], dtype=np.uint8) / 256
-    if surface.name == "sample":
-        if sample_size is None:
-            raise DesignError("Choose a texture for this finish.")
-        # Image Y points down, board-local V points up.
-        return uv / sample_size * [1, -1] + offset
-    return uv / TEXTURES[surface.name][1] + offset
+from .palette import SURFACES, TEXTURES
+from .surfaces import ASSETS, Surface, finish, linear, named, texture_uv  # noqa: F401 (re-exported)
 
 
 def rgb(value):
@@ -113,7 +66,7 @@ class Materials:
                 albedo = linear(self._read("sample", "RGB"))
             else:
                 prefix = TEXTURES[name][0]
-                diffuse, gloss = ("_Color", "_Roughness") if name == "marble" else ("-Diffuse", "-Rough")
+                diffuse, gloss = ("_Color", "_Roughness") if prefix.startswith("Marble") else ("-Diffuse", "-Rough")
                 albedo = linear(self._read(prefix + diffuse + ".jpg", "RGB"))
                 grain = self._read(prefix + gloss + ".jpg", "L")
                 rough = self.bitmap(np.clip(rough + (grain - grain.mean()) * .67, .06, 1.))

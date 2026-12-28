@@ -111,9 +111,18 @@ def surface_swatches(control):
     for index in range(control.count()):
         name = control.itemData(index)
         if name in TEXTURES:
-            suffix = "_Color.jpg" if name == "marble" else "-Diffuse.jpg"
+            suffix = "_Color.jpg" if TEXTURES[name][0].startswith("Marble") else "-Diffuse.jpg"
             image = QtGui.QPixmap(str(ASSETS / (TEXTURES[name][0] + suffix)))
             image = image.scaled(72, 40, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+            tint = SURFACES[name][0]
+            if max(tint) < .5 or min(tint) > 1.2:      # a darker or paler finish made from the same picture
+                paint = QtGui.QPainter(image)
+                if max(tint) < .5:
+                    paint.setCompositionMode(QtGui.QPainter.CompositionMode_Multiply)
+                    paint.fillRect(image.rect(), QtGui.QColor.fromRgbF(*(c ** (1 / 2.2) for c in tint)))
+                else:
+                    paint.fillRect(image.rect(), QtGui.QColor(255, 255, 255, 90))
+                paint.end()
         elif name in SURFACES and name != "sample":
             image = QtGui.QPixmap(72, 40)
             image.fill(QtGui.QColor.fromRgbF(*(1.055 * c ** (1 / 2.4) - .055 for c in SURFACES[name][0])))

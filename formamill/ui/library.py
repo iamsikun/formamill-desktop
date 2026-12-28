@@ -1,6 +1,7 @@
 """The cabinet library: templates the Library tab offers and the typed Insert command each one produces. Qt-free."""
 from __future__ import annotations
 
+from . import visuals  # noqa: F401 (decor and appliances share the Library tab)
 from .strings import add
 
 # family: (en, zh-Hans, zh-Hant), width, depth, height (mm), doors, drawers, elevation (mm)
