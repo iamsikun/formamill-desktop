@@ -39,7 +39,7 @@ Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a
 
 ## Verification of Preview 4
 
-- 892 tests passed on the Mac mini and 7 were skipped.
+- 892 tests passed on the Mac mini and 6 were skipped.
 - Both packages passed the release check against the same clean source commit. The Windows package reuses the engine from Preview 3. Each of its 1,489 uncompiled engine files matches the official FreeCAD 1.1.4 build. Preview 3 left the source archive out of `metadata/upstream-inventory.json`, and Preview 4 records it again.
 - The packaged acceptance workflow passed on the Mac mini and on one Windows 11 PC, from a folder whose name has a space and Chinese characters.
 - In both packaged apps, OBJ, STL and GLB files imported through the dialogs, a broken file was refused without changing the project, and undo restored the original.
