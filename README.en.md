@@ -1,10 +1,10 @@
 # FormaMill for furniture design
 
-[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3) · [Troubleshooting](#help) · [Connect an assistant](#llm)
+[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview4) · [Troubleshooting](#help) · [Connect an assistant](#llm)
 
 Design cabinets, change dimensions, render a view and export reference lists. Start with a **600 mm** sample cabinet. FreeCAD is included. After downloading, you can practice offline without an account, coding tools or an AI key.
 
-**Portable preview · Windows v0.1.0-preview3 · Mac v0.1.0-preview2** For design and review only. Never send these files directly to machinery.
+**Portable preview · Windows v0.1.0-preview4 · Mac v0.1.0-preview2** For design and review only. Never send these files directly to machinery.
 
 **[Low on space or already have a USB drive?](#usb)** · [Choose a download](#choose) · [Try the sample](#sample)
 
@@ -28,8 +28,8 @@ If ChatGPT cannot read the link, paste the sections from “Choose a download”
 
 | Your computer | Download one file | Next step |
 | --- | --- | --- |
-| Windows 10 or 11, little room on C: | [Windows portable ZIP · ~273 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/FormaMill-0.1.0-Windows-x64-portable.zip) | [Use a second drive or USB drive](#usb) |
-| Windows 10 or 11, plenty of room | [Same Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/FormaMill-0.1.0-Windows-x64-portable.zip) | [Open on this PC](#windows) |
+| Windows 10 or 11, little room on C: | [Windows portable ZIP · ~273 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview4/FormaMill-0.1.0-Windows-x64-portable.zip) | [Use a second drive or USB drive](#usb) |
+| Windows 10 or 11, plenty of room | [Same Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview4/FormaMill-0.1.0-Windows-x64-portable.zip) | [Open on this PC](#windows) |
 | Mac with Apple silicon | [Mac disk image · ~834 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [Open on Mac](#mac) |
 
 **Windows** Press **Windows key + I**, then **System → About**. Under **System type**, look for **64-bit operating system, x64-based processor**. For Windows 10, check **Version** under **Windows specifications**. Try version **1809 or later**, including 22H2. Press **Windows key + E** and choose **This PC** to see free space under each drive.
@@ -84,6 +84,8 @@ Allow **5 GB** for setup. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** an
 
 </details>
 
+**Dress the room** After saving, scroll down the **Library** list on the left to **Decor** or **Appliances** and double-click a sofa, plant or fridge to place it. Select a cabinet and open **Finish, handles and legs** on the right to choose a handle. Click **Realistic** above the drawing to see materials and shadows. None of this changes the boards or cut list, and **Undo** takes it back.
+
 **Curious about rendering?** After saving, choose **Render** at the top. Here is the 650 mm cabinet rendered on the Mac mini. You can skip this on an older PC.
 
 ![The 650 mm practice cabinet with a single shelf](docs/manual/img/practice-650.jpg)
@@ -94,13 +96,13 @@ Allow **5 GB** for setup. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** an
 
 | What you see | What to do |
 | --- | --- |
-| Missing download | Open the page for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) and expand **Assets**. Look for the name ending in `Windows-x64-portable.zip` or `macOS-arm64-portable.dmg`. |
+| Missing download | Open the page for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview4) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) and expand **Assets**. Look for the name ending in `Windows-x64-portable.zip` or `macOS-arm64-portable.dmg`. |
 | Only `Install-FormaMill.cmd` or `FormaMill-Windows-x64.zip` | These belong to the older installer. Even when started from USB it uses the system drive. Keep your projects and get the portable download above. |
 | Missing launcher or FreeCAD | Extract the whole ZIP. The launcher should be next to `engine`, `root` and `site`. Keep these together and run from the extracted folder. |
 | `Compressing the app folder to save space` stays on screen | This is normal the first time. Keep the window open and wait for the app. An older PC can take several minutes. |
 | `FormaMill needs Windows 10 version 1809 or later` | This Windows version is too old. Run Windows Update and try again, or use another PC. |
 | Disk full or unable to create a folder | Check space and write access on the destination drive. Try a new empty folder. Keep the original drawings. |
-| Security block, corrupted file or checksum mismatch | Stop. Ask a trusted technician to check the source and checksums for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview3) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview3/SHA256SUMS.txt)) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt)). Keep system protections enabled. |
+| Security block, corrupted file or checksum mismatch | Stop. Ask a trusted technician to check the source and checksums for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview4) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview4/SHA256SUMS.txt)) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview2/SHA256SUMS.txt)). Keep system protections enabled. |
 | No size fields | Choose **Design** at the top and single-click the cabinet. If needed, choose **Settings → Reset workspace**. |
 | Save failed | Leave the project open. Click its name at the top → **Save As…**. Pick a writable drive with enough space and use a new filename. |
 
