@@ -1,8 +1,8 @@
 # FormaMill portable previews
 
-[中文使用说明](../README.md) · [English setup](../README.en.md) · [Windows release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview4) · [Mac release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview2)
+[中文使用说明](../README.md) · [English setup](../README.en.md) · [Preview 4 release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview4)
 
-The Windows download is Preview 4, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview4). Its `engine` and `site` folders are byte-for-byte those of Preview 3, because no dependency changed. The Mac download is Preview 2, built from [4028908](https://github.com/iamsikun/formamill-desktop/commit/4028908161b320fc16ea407383b07027e0935c4d).
+Both downloads are Preview 4, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview4). No dependency changed since Preview 3, so the Windows `engine` and `site` folders are byte-for-byte the same as in Preview 3.
 Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
 Use the **SHA256SUMS.txt attached to each release** to check its file. The installer and checksums in the repository root belong to Preview 1.
 
@@ -11,7 +11,7 @@ Use the **SHA256SUMS.txt attached to each release** to check its file. The insta
 | Package | Download | Unpacked | Test coverage |
 | --- | ---: | ---: | --- |
 | Windows x64, Preview 4 | 286 MB | 631 MB in 4,410 files, or 290 MB once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
-| Apple silicon Mac, Preview 2 | 874,908,008 bytes | About 2.9 GiB for the app | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
+| Apple silicon Mac, Preview 4 | 875 MB | About 2.9 GiB for the app | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
 
 - Windows uses NumPy 2.3.5 to retain the older [CPU baseline](https://numpy.org/doc/stable/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features). See the [Qt 6.8 platform matrix](https://doc.qt.io/qt-6.8/supported-platforms.html) for the Windows version target. Other dependencies, graphics drivers and older CPUs can still affect compatibility.
 - Space on disk varies with the drive's allocation unit size. Budget 2 GB free for the Windows download and extraction, plus room for projects. Avoid reformatting drives that contain files.
