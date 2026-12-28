@@ -11,10 +11,10 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from tools import slim_windows, stage_windows_engine as windows_engine
-from tools.release_metadata import REDUCED_ENGINE
+from tools import release_metadata, slim_package, stage_windows_engine as windows_engine
 from tools.stage_render_runtime import VERSIONS as RENDER_DEPS, keep
 
+MAC_ROOT = "FormaMill.app/Contents/Resources/"
 ARCHIVES = {"macOS-arm64": "FormaMill-0.1.0-macOS-arm64-preview.dmg",
             "Windows-x64": "FormaMill-0.1.0-Windows-x64-preview.zip"}
 PORTABLE = {key: name.replace("-preview.", "-portable.") for key, name in ARCHIVES.items()}
@@ -22,7 +22,7 @@ PORTABLE_INPUTS = {
     "macOS-arm64": "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0",
     "Windows-x64": windows_engine.ARCHIVE_SHA256,
 }
-# FreeCAD 1.1.4 is bundled unmodified inside FormaMill.app on macOS. Its signature seal (CodeResources) is
+# A full macOS build bundles FreeCAD 1.1.4 unmodified inside FormaMill.app. Its signature seal (CodeResources) is
 # pinned: together with `codesign --verify --deep --strict` it proves every engine file is the upstream one.
 BUNDLED_ENGINE = "FormaMill.app/Contents/Helpers/FreeCAD.app"
 BUNDLED_ENGINE_SEAL = "3556b8dd471d90fab63689a1ace9db31852d1ac7d190ee053df889afe311e6b9"
@@ -61,6 +61,9 @@ class Folder:
 
     def open(self, name):
         return (self.root / name).open("rb")
+
+    def is_link(self, name):
+        return (self.root / name).is_symlink()
 
 
 @contextmanager
@@ -110,30 +113,44 @@ def windows_engine_tree(archive):
 
 
 def verify_slim_package(archive):
-    """The reduced engine holds only upstream binaries, every DLL they load, and compiled Python code."""
+    """The reduced engine holds only upstream binaries, every library they load, and compiled Python code."""
     record = json.loads(archive.read("metadata/slim-package.json"))
     paths = {name for name in archive.namelist() if not name.endswith("/")}
+    macos = any(name.startswith(MAC_ROOT) for name in paths)
+    layout = slim_package.MACOS if macos else slim_package.WINDOWS
+    if macos:
+        links = {name.removeprefix(MAC_ROOT) for name in paths if archive.is_link(name)}
+        paths = {name.removeprefix(MAC_ROOT) for name in paths if name.startswith(MAC_ROOT)}
+        read = lambda name: archive.open(MAC_ROOT + name)
+    else:
+        links, read = set(), archive.open
     lower = {PurePosixPath(name).name.lower() for name in paths if name.startswith("engine/")}
     for part in ("engine", "site"):
         expected = {f"{part}/{name}": digest for name, digest in record[part]["native_files"].items()}
-        shipped = {n for n in paths if n.startswith(part + "/") and PurePosixPath(n).suffix.lower() in slim_windows.NATIVE}
+        shipped = {n for n in paths - links if n.startswith(part + "/") and layout.is_native(n[len(part) + 1:])}
         assert shipped == set(expected), f"native files differ from the record: {sorted(shipped ^ set(expected))[:5]}"
         for name, digest in expected.items():
-            with archive.open(name) as stream:
+            with read(name) as stream:
                 assert file_digest(stream, "sha256").hexdigest() == digest, name
-    absent = set(record["engine"]["system_dlls"]) & lower
-    assert not absent, f"DLLs recorded as part of Windows are in the engine: {sorted(absent)}"
-    assert set(record["engine"]["system_dlls"]) <= SYSTEM_DLLS, \
-        f"DLLs neither shipped nor part of Windows 10: {sorted(set(record['engine']['system_dlls']) - SYSTEM_DLLS)}"
+    system = set(record["engine"]["system_libraries"])
+    if macos:
+        missing = {name for name in system if not slim_package.is_macos_library(name)}
+    else:
+        absent = system & lower
+        assert not absent, f"DLLs recorded as part of Windows are in the engine: {sorted(absent)}"
+        missing = system - SYSTEM_DLLS
+    assert not missing, f"Libraries neither shipped nor part of {'macOS' if macos else 'Windows 10'}: {sorted(missing)}"
     sources = [n for n in paths if n.endswith(".py") and n.startswith(("engine/", "site/"))
                and PurePosixPath(n).name not in {"Init.py", "InitGui.py"}
-               and not (n.startswith("site/") and n.split("/")[1] in slim_windows.KEEP_SOURCE)]
+               and not (n.startswith("site/") and n.split("/")[1] in slim_package.KEEP_SOURCE)]
     assert not sources, f"uncompiled Python code: {sources[:5]}"
-    assert {"engine/bin/python311.zip", "site/" + slim_windows.PURE} <= paths
+    assert {"engine/" + layout.archive, "site/" + slim_package.PURE} <= paths
     for mod in record["engine"]["workbenches"]:
         assert any(n.startswith(f"engine/Mod/{mod}/") for n in paths), mod
     offer = archive.read("SOURCE-OFFER.txt").decode("utf-8")
-    assert all(text in offer for text in REDUCED_ENGINE.values()), "the source offer does not say the engine is reduced"
+    engine = release_metadata.REDUCED_ENGINE[release_metadata.INSTALLERS["macos" if macos else "windows"][1]]
+    assert engine in offer and all(text in offer for text in release_metadata.REDUCED_NOTICE.values()), \
+        "the source offer does not say the engine is reduced"
     return record
 
 
@@ -152,6 +169,13 @@ def verify_windows_modules(archive):
             assert header[offset:offset+6] == b"PE\0\0\x64\x86", f"expected x64 PE module: {name}"
             modules.append(name)
     assert any(name.endswith(".cp311-win_amd64.pyd") for name in modules), "missing Python 3.11 Windows extensions"
+
+
+def verify_freecad_signatures(files):
+    """Every native engine file still carries the FreeCAD project's own valid signature."""
+    subprocess.run(["codesign", "--verify", "--strict", *map(str, files)], check=True)
+    shown = subprocess.run(["codesign", "-dv", *map(str, files)], capture_output=True, text=True, check=True).stderr
+    assert shown.count("TeamIdentifier=289DJRF23X") == len(files), "an engine file lost its FreeCAD project signature"
 
 
 def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, portable=False):
@@ -206,22 +230,28 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
             assert "FormaMill.app/Contents/MacOS/FormaMill" in paths
             assert "Applications" in paths, "drag-to-install shortcut missing"
             assert any(x.endswith(".cpython-311-darwin.so") for x in paths)
-            seal = sha256(archive.read(BUNDLED_ENGINE + "/Contents/_CodeSignature/CodeResources")).hexdigest()
-            assert seal == BUNDLED_ENGINE_SEAL, "bundled FreeCAD is not the pinned 1.1.4 build"
             app = archive.root / "FormaMill.app"
             subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
-            team = subprocess.run(["codesign", "-dv", str(archive.root / BUNDLED_ENGINE)], capture_output=True,
-                                  text=True).stderr
-            assert "TeamIdentifier=289DJRF23X" in team, "bundled FreeCAD lost its FreeCAD project signature"
-        else:
-            runtime = json.loads(archive.read("metadata/renderer-runtime.json"))
-            assert runtime["versions"] == RENDER_DEPS
-            assert runtime["runtime_bytes"] == sum(f["bytes"] for f in runtime["files"].values())
-            assert runtime["runtime_bytes"] > 0 and runtime["excluded_bytes"] > 0
-            assert not any(p.startswith("site/") and not keep(p[5:]) and not p.endswith("/") for p in paths)
-            for name, item in runtime["files"].items():
-                with archive.open("site/" + name) as stream:
-                    assert file_digest(stream, "sha256").hexdigest() == item["sha256"], name
+            if "metadata/slim-package.json" in paths:
+                record = verify_slim_package(archive)
+                signed = [archive.root / MAC_ROOT / "engine" / name for name in record["engine"]["native_files"]]
+            else:
+                seal = sha256(archive.read(BUNDLED_ENGINE + "/Contents/_CodeSignature/CodeResources")).hexdigest()
+                assert seal == BUNDLED_ENGINE_SEAL, "bundled FreeCAD is not the pinned 1.1.4 build"
+                signed = [archive.root / BUNDLED_ENGINE]
+            verify_freecad_signatures(signed)
+        site = root + "site/"
+        runtime = json.loads(archive.read("metadata/renderer-runtime.json"))
+        assert runtime["versions"] == RENDER_DEPS
+        assert runtime["runtime_bytes"] == sum(f["bytes"] for f in runtime["files"].values())
+        assert runtime["runtime_bytes"] > 0 and runtime["excluded_bytes"] > 0
+        extra = [p for p in paths if p.startswith(site) and not keep(p[len(site):]) and not p.endswith("/")]
+        assert not extra, f"renderer files outside the selection: {extra[:5]}"
+        for name, item in runtime["files"].items():
+            with archive.open(site + name) as stream:
+                assert file_digest(stream, "sha256").hexdigest() == item["sha256"], name
+        assert versions["numpy"] == "2.3.5", "Windows and macOS ship one NumPy, which older CPUs also run"
+        if platform == "Windows-x64":
             assert {"Launch-FormaMill.cmd", "Run-Windows-Verification.cmd", "root/tools/offline_workflow.FCMacro",
                     "root/desktop/packaging/make-shortcuts.ps1", "root/desktop/FormaMill/assets/formamill.ico"} <= paths
             verify_windows_modules(archive)
@@ -229,7 +259,6 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
                 assert len(archive.namelist()) == len({name.casefold() for name in paths}), "duplicate Windows path"
                 assert {"Launch-Low-Space.cmd", "engine/bin/freecad.exe", "engine/bin/python.exe",
                         "site/numpy-2.3.5.dist-info/METADATA"} <= paths
-                assert versions["numpy"] == "2.3.5", "portable Windows NumPy CPU compatibility pin changed"
                 assert max(map(len, paths)) <= 210, "paths too long for a short Windows install folder"
             assert not any(x.lower().startswith("freecad-") and x.lower().endswith(".exe") for x in paths), \
                 "the Windows archive still ships a FreeCAD installer"
@@ -254,7 +283,8 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
     return {"platform": platform, "file": path.name, "bytes": path.stat().st_size, "sha256": digest,
             "python_components": len(manifest["components"]), "companion_engine_digests": ENGINES[platform],
             "archive_crc": "pass",
-            "bundled_engine": BUNDLED_ENGINE if platform == "macOS-arm64" else WINDOWS_ENGINE,
+            "bundled_engine": WINDOWS_ENGINE if platform == "Windows-x64" else
+                              BUNDLED_ENGINE if any(p.startswith(BUNDLED_ENGINE) for p in paths) else MAC_ROOT + "engine",
             "source_commit": info["source_commit"], "tree_clean": info["tree_clean"], "macos_metadata_files": 0,
             "source_offer": "SOURCE-OFFER.txt"}
 

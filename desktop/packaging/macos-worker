@@ -5,7 +5,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 unset FORMAMILL_LLM_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY GOOGLE_API_KEY \
   DEEPSEEK_API_KEY MOONSHOT_API_KEY KIMI_API_KEY
 export PYTHONHOME="$FORMAMILL_RUNTIME"
-export PYTHONPATH="$here/site:$here/root"
+site="$here/site"
+[ ! -f "$site/pure.zip" ] || site="$site:$site/pure.zip"
+export PYTHONPATH="$site:$here/root"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONNOUSERSITE=1
 exec "$FORMAMILL_RUNTIME/bin/python" "$@"

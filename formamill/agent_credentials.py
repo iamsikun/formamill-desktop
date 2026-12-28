@@ -37,8 +37,9 @@ def _executable():
 def formamill_engine():
     """The engine binary FormaMill runs in, or None when this process is not a FormaMill launch.
 
-    The launcher exports FORMAMILL_RUNTIME (``FreeCAD.app/Contents/Resources``). Only a process whose own
-    executable lives inside that FreeCAD application is treated as FormaMill; a developer shell, a plain
+    The launcher exports FORMAMILL_RUNTIME (``FormaMill.app/Contents/Resources/engine``, or
+    ``FreeCAD.app/Contents/Resources`` for a separate engine). Only a process whose own executable lives in that
+    folder, inside an application, is treated as FormaMill; a developer shell, a plain
     Python interpreter or any other tool gets an empty trusted list, so macOS asks the user before it can
     read the key."""
     import os
@@ -47,8 +48,9 @@ def formamill_engine():
     exe = _executable()
     if not runtime or not exe:
         return None
-    app = os.path.realpath(os.path.join(runtime, "..", ".."))
-    return exe if app.endswith(".app") and exe.startswith(app + os.sep) else None
+    runtime = os.path.realpath(runtime)
+    bundled = runtime.endswith((".app/Contents/Resources", ".app/Contents/Resources/engine"))
+    return exe if bundled and exe.startswith(runtime + os.sep) else None
 
 
 def _fourcc(text):

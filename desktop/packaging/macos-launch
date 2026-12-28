@@ -2,10 +2,9 @@
 set -eu
 here="$(cd "$(dirname "$0")/../Resources" && pwd)"
 # shellcheck source=macos-engine
-. "$here/engine"
+. "$here/find-engine"
 formamill_require_engine "$(cd "$here/../../.." && pwd)"
-app="$FORMAMILL_FREECAD_APP"
-host="$app/Contents/Resources"
+host="$(formamill_engine_root "$FORMAMILL_FREECAD_APP")"
 pref="${FORMAMILL_PREFERENCES_DIR:-$HOME/Library/Application Support/FormaMill}"
 mkdir -p "$pref"
 export FORMAMILL_RUNTIME="$host"

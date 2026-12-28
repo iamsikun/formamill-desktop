@@ -13,7 +13,7 @@ if [ "$mode" = macos ]; then
     cp desktop/packaging/macos-launch "$app/Contents/MacOS/FormaMill"
     cp desktop/packaging/macos-worker "$base/worker"
     cp desktop/packaging/macos-mcp "$base/mcp"
-    cp desktop/packaging/macos-engine "$base/engine"
+    cp desktop/packaging/macos-engine "$base/find-engine"
     chmod +x "$app/Contents/MacOS/FormaMill" "$base/worker" "$base/mcp"
     cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,15 +29,13 @@ if [ "$mode" = macos ]; then
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>
 PLIST
-    platform=aarch64-apple-darwin
 elif [ "$mode" = windows ]; then
     # The official FreeCAD 1.1.4 portable archive, unpacked unmodified into engine\ (tools/stage_windows_engine.py).
-    # tools/package_portable.py then reduces it (tools/slim_windows.py).
+    # tools/package_portable.py then reduces it (tools/slim_package.py).
     [ -n "${FORMAMILL_ENGINE_7Z:-}" ] || { printf '%s\n' "Set FORMAMILL_ENGINE_7Z to FreeCAD_1.1.4-Windows-x86_64-py311.7z." >&2; exit 2; }
     base="$stage"
     cp desktop/packaging/Launch-FormaMill.cmd desktop/packaging/Launch-Low-Space.cmd desktop/packaging/Run-Windows-Verification.cmd "$base/"
     cp desktop/packaging/Try-FormaMill.cmd "$base/"
-    platform=x86_64-pc-windows-msvc
 else
     printf '%s\n' "Expected macos or windows." >&2
     exit 2
@@ -63,11 +61,7 @@ mkdir -p "$root/docs/licenses"
 cp docs/licenses/OIDN-*.txt "$root/docs/licenses/"
 mkdir -p "$root/docs/adr"
 cp docs/adr/ADR-002-design-assistant.md "$root/docs/adr/"
-if [ "$mode" = windows ]; then
-    uv run --frozen python -m tools.stage_render_runtime "$req" "$base"
-else
-    uv pip install --target "$base/site" --python-version 3.11 --python-platform "$platform" -r "$req"
-fi
+uv run --frozen python -m tools.stage_render_runtime "$req" "$stage" "$mode" --base "$base"
 # The worker uses FreeCAD's embedded Python. Drop build-host launchers with absolute shebangs.
 rm -f "$base/site/.lock"
 if [ -d "$base/site/bin" ]; then
@@ -90,7 +84,8 @@ if [ "$mode" = macos ]; then
     # Hash-based files stay valid whatever happens to file times.
     uv run --no-project --python 3.11 python -I -m compileall -q -f -j 4 --invalidation-mode unchecked-hash -s "$base/site" "$base/site"
     uv run --no-project --python 3.11 python -I -m compileall -q -f -j 4 --invalidation-mode checked-hash -s "$root" "$root/formamill"
-    # Bundle the unmodified, Developer-ID-signed FreeCAD engine. It is copied after the attribute clean-up:
+    # Bundle the unmodified, Developer-ID-signed FreeCAD engine, for tools/package_portable.py --full-engine and for
+    # development builds. The released app gets the reduced engine from tools/slim_package.py instead. It is copied after the attribute clean-up:
     # FreeCAD signs Contents/packages.txt through extended attributes, which must survive.
     if [ -n "${FORMAMILL_ENGINE_APP:-}" ]; then
         engine_name="$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$FORMAMILL_ENGINE_APP/Contents/Info.plist")"

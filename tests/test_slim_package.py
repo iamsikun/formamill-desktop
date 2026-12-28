@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from tools import release_metadata, slim_windows
+from tools import release_metadata, slim_package
 from tools.verify_release_archives import SYSTEM_DLLS, verify_slim_package
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,9 +40,9 @@ def library(*imports, delayed=(), machine=0x8664):
 def test_reads_normal_and_delayed_imports(tmp_path):
     path = tmp_path / "a.dll"
     path.write_bytes(library("KERNEL32.dll", "Qt6Core.dll", delayed=["opengl32.dll"]))
-    assert slim_windows.pe_imports(path) == ["kernel32.dll", "qt6core.dll", "opengl32.dll"]
+    assert slim_package.pe_imports(path) == ["kernel32.dll", "qt6core.dll", "opengl32.dll"]
     path.write_bytes(library())
-    assert slim_windows.pe_imports(path) == []
+    assert slim_package.pe_imports(path) == []
 
 
 @pytest.mark.parametrize("data", [library("a.dll", machine=0x14C), b"MZ" + bytes(200), b"text" * 80])
@@ -50,7 +50,7 @@ def test_refuses_files_that_are_not_x64_libraries(tmp_path, data):
     path = tmp_path / "a.dll"
     path.write_bytes(data)
     with pytest.raises(ValueError, match="x64"):
-        slim_windows.pe_imports(path)
+        slim_package.pe_imports(path)
 
 
 def test_follows_libraries_through_libraries(tmp_path):
@@ -59,7 +59,7 @@ def test_follows_libraries_through_libraries(tmp_path):
     for name, imports in (("lib/Part.pyd", ["TKernel.DLL", "KERNEL32.dll"]), ("bin/TKernel.dll", ["tbb12.dll"]),
                           ("bin/tbb12.dll", ["ucrtbase.dll"]), ("bin/ffmpeg.dll", ["KERNEL32.dll"])):
         (tmp_path / name).write_bytes(library(*imports))
-    kept, outside = slim_windows.native_closure(tmp_path, ["lib/Part.pyd"])
+    kept, outside = slim_package.native_closure(tmp_path, ["lib/Part.pyd"])
     assert kept == {"lib/Part.pyd", "bin/TKernel.dll", "bin/tbb12.dll"}
     assert dict(outside) == {"kernel32.dll": {"lib/Part.pyd"}, "ucrtbase.dll": {"bin/tbb12.dll"}}
 
@@ -72,7 +72,7 @@ def test_follows_libraries_through_libraries(tmp_path):
     ("numpy/typing/x.pyi", False), ("PIL/_avif.cp311-win_amd64.pyd", False), ("PIL/_imaging.cp311-win_amd64.pyd", True),
     ("reportlab/fonts/LICENSE", True)])
 def test_runtime_packages_keep_what_workers_load(name, kept):
-    assert slim_windows.keep_site(name) is kept
+    assert slim_package.keep_site(name) is kept
 
 
 def test_packed_modules_import_without_sources_or_file_times(tmp_path):
@@ -82,18 +82,18 @@ def test_packed_modules_import_without_sources_or_file_times(tmp_path):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
     subprocess.run([sys.executable, "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", tree], check=True)
-    slim_windows.sourceless(tree, lambda path: path.name == "single.py")
+    slim_package.sourceless(tree, lambda path: path.name == "single.py")
     files = {p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file()}
     assert {"plain/__init__.pyc", "plain/inner.pyc", "space/part/__init__.pyc", "single.py"} <= files
     assert not any(name.endswith(".py") and name != "single.py" for name in files)
     target = tmp_path / "pure.zip"
-    slim_windows.pack(tree, files, target)
+    slim_package.pack(tree, files, target)
     # The namespace package has no __init__, so it needs an entry for its folder.
     code = "import plain, single; from space import part; print(plain.VALUE + part.VALUE + single.VALUE)"
     result = subprocess.run([sys.executable, "-S", "-c", code], env={"PYTHONPATH": str(target)}, capture_output=True, text=True)
     assert result.stdout.strip() == "42", result.stderr
     first = target.read_bytes()
-    slim_windows.pack(tree, files, target)
+    slim_package.pack(tree, files, target)
     assert target.read_bytes() == first
 
 
@@ -106,7 +106,7 @@ def package(path, *, record=None, extra=None, drop=()):
              "SOURCE-OFFER.txt": release_metadata.reduced_offer(offer).encode()}
     files = {**files, **(extra or {})}
     base = {"engine": {"workbenches": ["Part"], "native_files": {"bin/TKernel.dll": sha256(dll).hexdigest()},
-                       "system_dlls": {"kernel32.dll": ["bin/TKernel.dll"]}},
+                       "system_libraries": {"kernel32.dll": ["bin/TKernel.dll"]}},
             "site": {"native_files": {"a.pyd": sha256(dll).hexdigest()}}}
     for part, change in (record or {}).items():
         base[part].update(change)
@@ -127,7 +127,7 @@ def test_accepts_a_consistent_reduced_package(tmp_path):
     ({"extra": {"engine/bin/TKernel.dll": b"patched"}}, "TKernel.dll"),
     ({"extra": {"engine/bin/extra.dll": b""}}, "native files differ"),
     ({"drop": ["engine/bin/TKernel.dll"]}, "native files differ"),
-    ({"record": {"engine": {"system_dlls": {"tbb12.dll": ["bin/TKernel.dll"]}}}}, "neither shipped nor part of Windows"),
+    ({"record": {"engine": {"system_libraries": {"tbb12.dll": ["bin/TKernel.dll"]}}}}, "neither shipped nor part of Windows"),
     ({"extra": {"engine/Mod/Part/tool.py": b""}}, "uncompiled Python"),
     ({"drop": ["engine/Mod/Part/InitGui.py"]}, "Part"),
     ({"extra": {"SOURCE-OFFER.txt": b"the unmodified FreeCAD engine"}}, "source offer"),

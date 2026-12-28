@@ -4,9 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "defusedxml>=0.7.1,<1",
-    # Keep the pre-x86-64-v2 NumPy baseline on older Windows computers.
-    "numpy>=2.2.6,<2.4; sys_platform == 'win32'",
-    "numpy>=2.2.6,<3; sys_platform != 'win32'",
+    # One version for Windows and macOS. Below 2.4 for the pre-x86-64-v2 baseline of older Windows computers.
+    "numpy>=2.2.6,<2.4",
     "manifold3d==3.5.5",
     "mitsuba==3.9.1",
     "pillow>=11,<14",

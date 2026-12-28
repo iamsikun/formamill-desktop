@@ -1,16 +1,29 @@
 #!/bin/bash
 # Shared by the FormaMill launcher and MCP sidecar: find the pinned FreeCAD 1.1.4 engine (bundled inside the
-# released app), or for development builds without it, find or install one.
+# released app), or for development builds without it, find or install one. An engine is a FreeCAD.app, or the
+# engine folder that tools/slim_package.py makes, which has bin/ and lib/ at its top like the one in the Windows package.
 # Sourced, not executed. Sets FORMAMILL_FREECAD_APP on success.
 
 FORMAMILL_ENGINE_NAME="FreeCAD_1.1.4"
 FORMAMILL_ENGINE_DMG="FreeCAD-1.1.4-macOS-arm64.dmg"
 FORMAMILL_ENGINE_SHA256="071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0"
 FORMAMILL_ENGINE_HOME="$HOME/Applications/FormaMill Engine"
-# Released apps carry the engine inside the bundle: FormaMill.app/Contents/Helpers/FreeCAD.app.
-FORMAMILL_BUNDLED_ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/Helpers/FreeCAD.app"
+# Released apps carry the reduced engine in FormaMill.app/Contents/Resources/engine. Full builds have
+# FormaMill.app/Contents/Helpers/FreeCAD.app.
+FORMAMILL_CONTENTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"
+FORMAMILL_BUNDLED_ENGINE="$FORMAMILL_CONTENTS/Helpers/FreeCAD.app"
+[ ! -d "$FORMAMILL_CONTENTS/Resources/engine" ] || FORMAMILL_BUNDLED_ENGINE="$FORMAMILL_CONTENTS/Resources/engine"
+
+# The folder with bin/ and lib/ inside an engine.
+formamill_engine_root() {
+    if [ -d "$1/Contents/Resources" ]; then printf '%s\n' "$1/Contents/Resources"; else printf '%s\n' "$1"; fi
+}
 
 formamill_engine_ok() {
+    if [ -n "$1" ] && [ ! -d "$1/Contents" ]; then
+        [ -x "$1/bin/freecad" ] && [ -x "$1/bin/python" ] && grep -q '^freecad  *1\.1\.4 ' "$1/packages.txt" 2>/dev/null
+        return
+    fi
     [ -n "$1" ] && [ -x "$1/Contents/Resources/bin/freecad" ] && [ -x "$1/Contents/Resources/bin/python" ] &&
         [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$1/Contents/Info.plist" 2>/dev/null)" = "$FORMAMILL_ENGINE_NAME" ]
 }

@@ -7,7 +7,7 @@ isolated one. The probe writes screenshots and JSON to FORMAMILL_UI_PROBE_OUT an
     uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_matrix.FCMacro audit/evidence/ui/UI1
     uv run --frozen python -m tools.ui_probe <probe> <out> --engine "C:\\FormaMill\\engine"   (Windows)
 
-``--engine`` is a FreeCAD.app bundle (macOS) or a FreeCAD install folder containing bin\\FreeCAD.exe (Windows). On
+``--engine`` is a FreeCAD.app bundle or a packaged engine folder (macOS) or a FreeCAD install folder containing bin\\FreeCAD.exe (Windows). On
 macOS it defaults to the engine bundled in the newest packaged FormaMill.app under artifacts/release. Extra
 ``KEY=VALUE`` arguments after ``--env`` are passed to the probe through the environment.
 """
@@ -29,7 +29,8 @@ def find_engine(explicit=None):
     if os.environ.get("FORMAMILL_FREECAD_APP"):
         return Path(os.environ["FORMAMILL_FREECAD_APP"])
     if sys.platform == "darwin":
-        bundles = sorted(ROOT.glob("artifacts/release/*/macos/FormaMill.app/Contents/Helpers/FreeCAD.app"),
+        apps = "artifacts/release/*/macos/FormaMill.app/Contents/"
+        bundles = sorted([*ROOT.glob(apps + "Helpers/FreeCAD.app"), *ROOT.glob(apps + "Resources/engine")],
                          key=lambda p: p.stat().st_mtime, reverse=True)
         if bundles:
             return bundles[0]
@@ -40,7 +41,7 @@ def command(engine, probe, pref):
     brand = ROOT / "desktop" / "FormaMill" / "assets"
     env = dict(os.environ)
     if sys.platform == "darwin":
-        host = engine / "Contents" / "Resources"
+        host = engine / "Contents" / "Resources" if (engine / "Contents").is_dir() else engine
         exe = host / "bin" / "freecad"
         env.update(PYTHONHOME=str(host), PYTHONPATH=str(host / "lib"), FORMAMILL_RUNTIME=str(host))
         link = pref / "bin" / "FormaMill"
