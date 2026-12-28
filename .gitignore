@@ -1,5 +1,6 @@
 /raw/
 /fixtures/private/
+/tools/private/
 /artifacts/
 /.venv/
 __pycache__/
