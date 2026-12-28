@@ -68,12 +68,38 @@ def test_bundled_engine_wins_over_installed_ones(tmp_path):
     _fake_engine(home / "Applications" / "FormaMill Engine" / "FreeCAD.app")
     resources = tmp_path / "FormaMill.app" / "Contents" / "Resources"
     resources.mkdir(parents=True)
-    (resources / "engine").write_text(ENGINE.read_text())
+    (resources / "find-engine").write_text(ENGINE.read_text())
     bundled = _fake_engine(tmp_path / "FormaMill.app" / "Contents" / "Helpers" / "FreeCAD.app")
     full = {**{k: v for k, v in os.environ.items() if not k.startswith("FORMAMILL_")}, "HOME": str(home)}
-    found = subprocess.run(["bash", "-c", f'. "{resources / "engine"}"\nformamill_find_engine'],
+    found = subprocess.run(["bash", "-c", f'. "{resources / "find-engine"}"\nformamill_find_engine'],
                            capture_output=True, text=True, env=full).stdout.strip()
     assert Path(found).resolve() == bundled.resolve()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS launcher")
+def test_reduced_engine_has_the_windows_folder_layout_and_wins(tmp_path):
+    home = tmp_path / "home"
+    installed = _fake_engine(home / "Applications" / "FormaMill Engine" / "FreeCAD.app")
+    resources = tmp_path / "柜 (FM)" / "FormaMill.app" / "Contents" / "Resources"
+    engine = resources / "engine"
+    (engine / "bin").mkdir(parents=True)
+    (resources / "find-engine").write_text(ENGINE.read_text())
+    for tool in ("freecad", "python"):
+        (engine / "bin" / tool).write_text("#!/bin/sh\n")
+        (engine / "bin" / tool).chmod(0o755)
+
+    def run(script):
+        full = {**{k: v for k, v in os.environ.items() if not k.startswith("FORMAMILL_")}, "HOME": str(home)}
+        return subprocess.run(["bash", "-c", f'. "{resources / "find-engine"}"\n{script}'],
+                              capture_output=True, text=True, env=full).stdout.strip()
+
+    (engine / "packages.txt").write_text("freecad      1.0.2     x\n")
+    assert Path(run("formamill_find_engine")).resolve() == installed.resolve()      # another version is never used
+    (engine / "packages.txt").write_text("freecad      1.1.4     x\n")
+    assert Path(run("formamill_find_engine")).resolve() == engine.resolve()
+    root = run('formamill_engine_root "$(formamill_find_engine)"')
+    assert Path(root).resolve() == engine.resolve()
+    assert run(f'formamill_engine_root "{installed}"') == str(installed / "Contents" / "Resources")
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS launcher: DMG install uses hdiutil and PlistBuddy")
@@ -92,10 +118,10 @@ def test_dmg_found_next_to_app_and_wrong_image_rejected(tmp_path):
 
 def test_launcher_requires_engine_and_names_process_formamill():
     launch = (ROOT / "desktop" / "packaging" / "macos-launch").read_text()
-    assert '. "$here/engine"' in launch and "formamill_require_engine" in launch
+    assert '. "$here/find-engine"' in launch and "formamill_require_engine" in launch
     assert 'ln -sfn "$host/bin/freecad" "$link_dir/FormaMill"' in launch
     assert "/Applications/FreeCAD.app" not in launch
-    assert 'cp desktop/packaging/macos-engine "$base/engine"' in (ROOT / "tools" / "package_desktop.sh").read_text()
+    assert 'cp desktop/packaging/macos-engine "$base/find-engine"' in (ROOT / "tools" / "package_desktop.sh").read_text()
 
 
 def test_brand_assets():

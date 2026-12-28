@@ -1,4 +1,4 @@
-"""The reduced Windows package: which files it keeps, and what the release check refuses."""
+"""The reduced package on Windows and macOS: which files it keeps, and what the release check refuses."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -53,6 +53,117 @@ def test_refuses_files_that_are_not_x64_libraries(tmp_path, data):
         slim_package.pe_imports(path)
 
 
+def mach(*imports, weak=(), cpu=0x0100000C):
+    """An arm64 Mach-O file with nothing but load commands."""
+    commands = b""
+    for command, group in ((0xC, imports), (0x80000018, weak)):
+        for name in group:
+            text = name.encode() + b"\0"
+            size = (24 + len(text) + 7) // 8 * 8
+            commands += struct.pack("<IIIIII", command, size, 24, 0, 0, 0) + text.ljust(size - 24, b"\0")
+    count = len(imports) + len(weak)
+    return struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 6, count, len(commands), 0, 0) + commands
+
+
+def test_reads_macos_imports_from_thin_and_universal_files(tmp_path):
+    path = tmp_path / "a.dylib"
+    thin = mach("@rpath/libQt6Core.6.dylib", "/usr/lib/libSystem.B.dylib",
+                weak=["/Library/Frameworks/3DconnexionClient.framework/Versions/A/3DconnexionClient"])
+    names = ["libQt6Core.6.dylib", "/usr/lib/libSystem.B.dylib"]
+    path.write_bytes(thin)
+    assert slim_package.macho_imports(path) == names
+    other = mach("@rpath/wrong.dylib", cpu=0x01000007)
+    table = struct.pack(">II", 0xCAFEBABE, 2)
+    table += struct.pack(">IIIII", 0x01000007, 3, 64, len(other), 0)
+    table += struct.pack(">IIIII", 0x0100000C, 0, 64 + len(other), len(thin), 0)
+    path.write_bytes(table.ljust(64, b"\0") + other + thin)
+    assert slim_package.macho_imports(path) == names
+    path.write_bytes(other)
+    with pytest.raises(ValueError, match="arm64"):
+        slim_package.macho_imports(path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS libraries are links")
+def test_macos_libraries_stay_links_to_one_file(tmp_path):
+    source = tmp_path / "engine"
+    (source / "lib").mkdir(parents=True)
+    (source / "lib/Part.so").write_bytes(mach("@rpath/libTKernel.7.8.dylib"))
+    (source / "lib/libTKernel.7.8.1.dylib").write_bytes(mach("/usr/lib/libc++.1.dylib"))
+    (source / "lib/libTKernel.7.8.dylib").symlink_to("libTKernel.7.8.1.dylib")
+    (source / "lib/libTKernel.dylib").symlink_to("libTKernel.7.8.dylib")
+    kept, outside = slim_package.native_closure(source, ["lib/Part.so"], slim_package.MACOS)
+    assert kept == {"lib/Part.so", "lib/libTKernel.7.8.dylib", "lib/libTKernel.7.8.1.dylib"}
+    assert dict(outside) == {"/usr/lib/libc++.1.dylib": {"lib/libTKernel.7.8.1.dylib"}}
+    slim_package.copy(source, tmp_path / "out", kept)
+    assert (tmp_path / "out/lib/libTKernel.7.8.dylib").readlink() == Path("libTKernel.7.8.1.dylib")
+    assert set(slim_package.native_digests(tmp_path / "out", kept, slim_package.MACOS)) == {
+        "lib/Part.so", "lib/libTKernel.7.8.1.dylib"}
+
+
+def fake_engine(root, layout):
+    """An official build's folders with one file for everything the shared lists name, and things to leave out."""
+    windows = layout is slim_package.WINDOWS
+    binary = library("KERNEL32.dll") if windows else mach("/usr/lib/libSystem.B.dylib")
+    names = [*layout.programs, *(f"lib/{n}{layout.module}" for mods in slim_package.MODS.values() for n in mods),
+             *(f"lib/{n}{layout.module}" for n in (*slim_package.EXTRA_LIB, "Fem", "PathApp")),
+             *(layout.plugin.format(n if windows else n.replace("/", "/lib")) for n in
+               (*slim_package.QT_PLUGINS, *layout.plugins, "sqldrivers/qsqlite")),
+             *(f"{layout.packages}/PySide6/{n}{layout.tagged}" for n in (*slim_package.PYSIDE, "QtQuick")),
+             f"{layout.packages}/pivy/_coin{layout.module}", f"{layout.extensions}/_ssl{layout.tagged}",
+             f"{layout.extensions}/_tkinter{layout.tagged}"]
+    text = [*(f"Mod/{m}/Init.py" for m in (*slim_package.MODS, "Fem", "CAM")), "Mod/Part/TestPart.py", "Ext/a.py",
+            *(f"{layout.data}/Mod/{m}/a.svg" for m in ("Part", "Fem")), f"{layout.data}/Gui/a.qss",
+            *(f"{layout.packages}/{p}" if p.endswith(".py") else f"{layout.packages}/{p}/__init__.py"
+              for p in (*slim_package.ENGINE_PACKAGES, "scipy")),
+            *(f"{folder}/a.txt" for folder in layout.text), *layout.files, "share/qt6/translations/qtbase_zh_CN.qm",
+            "share/qt6/translations/qtbase_de.qm", f"{layout.stdlib}/os.py", f"{layout.stdlib}/json/__init__.py",
+            f"{layout.stdlib}/idlelib/a.py", f"{layout.stdlib}/unittest/test/a.py"]
+    for name, data in [*((n, binary) for n in names), *((n, b"") for n in text)]:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+
+
+def test_both_platforms_ship_the_same_contents(tmp_path):
+    """One list decides what ships. Only file names and folders may differ between Windows and macOS."""
+    shipped, modules = {}, {}
+    for name, layout in slim_package.LAYOUTS.items():
+        fake_engine(tmp_path / name, layout)
+        keep, modules[name], _ = slim_package.select(tmp_path / name, layout)
+        own = {layout.plugin.format(p if name == "windows" else p.replace("/", "/lib")) for p in layout.plugins}
+        assert own <= keep
+        common = set()
+        for path in keep - own - set(layout.files) - {f"{t}/a.txt" for t in layout.text}:
+            for old, new in ((layout.packages, "packages"), (layout.extensions, "extensions"), (layout.data + "/", "data/"),
+                             (layout.tagged, ""), (layout.module, "")):
+                path = path.replace(old, new) if old != "bin/" else path
+            path = path.replace("/lib", "/").removesuffix(".dll").removesuffix(".dylib").removesuffix(".exe")
+            common.add(path.replace("lib/FreeCAD", "bin/FreeCAD"))
+        shipped[name] = common
+    assert shipped["windows"] == shipped["macos"] and len(shipped["macos"]) > 80
+    assert modules["windows"] == modules["macos"] == {"os.py", "json/__init__.py"}
+    assert not any("Fem" in n or "scipy" in n or "QtQuick" in n or "TestPart" in n for n in shipped["macos"])
+
+
+def test_both_platforms_install_the_same_library_versions():
+    import tomllib
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = {}
+    for item in lock["package"]:
+        versions.setdefault(item["name"], set()).add(item["version"])
+    assert {name: found for name, found in versions.items() if len(found) > 1} == {}
+    assert versions["numpy"] == {"2.3.5"}
+
+
+def test_unused_libraries_in_macos_wheels_are_left_out(tmp_path):
+    files = {"PIL/_imaging.so": mach("@loader_path/.dylibs/libtiff.6.dylib"),
+             "PIL/.dylibs/libtiff.6.dylib": mach("@loader_path/libzstd.1.dylib"),
+             "PIL/.dylibs/libzstd.1.dylib": mach(), "PIL/.dylibs/libavif.16.dylib": mach()}
+    for name, data in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+    assert slim_package.bundled_libraries(tmp_path, set(files)) == set(files) - {"PIL/.dylibs/libavif.16.dylib"}
+
+
 def test_follows_libraries_through_libraries(tmp_path):
     for folder in ("bin", "lib"):
         (tmp_path / folder).mkdir()
@@ -70,6 +181,7 @@ def test_follows_libraries_through_libraries(tmp_path):
     ("win32/win32job.pyd", True), ("win32/lib/win32con.py", True), ("win32/win32gui.pyd", False),
     ("pythonwin/mfc140u.dll", False), ("PyWin32.chm", False), ("numpy/tests/test_a.py", False),
     ("numpy/typing/x.pyi", False), ("PIL/_avif.cp311-win_amd64.pyd", False), ("PIL/_imaging.cp311-win_amd64.pyd", True),
+    ("PIL/_avif.cpython-311-darwin.so", False), ("mitsuba/libmitsuba.dylib", True), ("numpy/.dylibs/libgfortran.5.dylib", True),
     ("reportlab/fonts/LICENSE", True)])
 def test_runtime_packages_keep_what_workers_load(name, kept):
     assert slim_package.keep_site(name) is kept
@@ -150,6 +262,8 @@ def test_source_offer_wording_changes_only_for_the_reduced_engine():
     assert "slim-package.json" in reduced and "Written offer" in reduced
     with pytest.raises(ValueError):
         release_metadata.reduced_offer(reduced)
+    mac = release_metadata.reduced_offer(release_metadata.source_offer("macos", info, "a@b.test", portable=True))
+    assert "Resources/engine" in mac and "macOS-arm64-py311.dmg" in mac and "unmodified" not in mac
 
 
 def test_launchers_and_assistant_find_the_packed_modules():

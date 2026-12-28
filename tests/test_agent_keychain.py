@@ -90,6 +90,16 @@ def test_engine_detection(monkeypatch, tmp_path):
     monkeypatch.setattr(cred, "_executable", lambda: os.path.realpath(binary))
     monkeypatch.setenv("FORMAMILL_RUNTIME", str(app / "Contents" / "Resources"))
     assert cred.formamill_engine() == os.path.realpath(binary)
+    # The engine in the released app: FormaMill.app/Contents/Resources/engine.
+    reduced = tmp_path / "FormaMill.app" / "Contents" / "Resources" / "engine"
+    monkeypatch.setenv("FORMAMILL_RUNTIME", str(reduced))
+    assert cred.formamill_engine() is None
+    monkeypatch.setattr(cred, "_executable", lambda: os.path.realpath(reduced / "bin" / "freecad"))
+    assert cred.formamill_engine() == os.path.realpath(reduced / "bin" / "freecad")
+    monkeypatch.setenv("FORMAMILL_RUNTIME", str(tmp_path / "engine"))
+    monkeypatch.setattr(cred, "_executable", lambda: os.path.realpath(tmp_path / "engine" / "bin" / "freecad"))
+    assert cred.formamill_engine() is None      # not inside an application
+    monkeypatch.setenv("FORMAMILL_RUNTIME", str(app / "Contents" / "Resources"))
     monkeypatch.setattr(cred, "_executable", lambda: "/usr/bin/python3")
     assert cred.formamill_engine() is None
     monkeypatch.delenv("FORMAMILL_RUNTIME")

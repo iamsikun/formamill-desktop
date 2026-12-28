@@ -340,7 +340,7 @@ def test_home_example_and_ai_mattes_round_trip(tmp_path):
         assert fore.getbbox()[3] > mask.getbbox()[3]  # feet of the two stools
 
 
-def test_windows_native_plugin_selection():
+def test_native_renderer_selection_is_the_same_on_both_platforms():
     from tools.stage_render_runtime import keep
 
     for name in ("merge", "path", "aov", "bitmap", "independent", "rectangle", "disk", "thindielectric"):
@@ -352,6 +352,16 @@ def test_windows_native_plugin_selection():
     assert not keep("pyoidn/oidn/bin/OpenImageDenoise_device_cuda.dll")
     assert not keep("mitsuba/llvm_ad_spectral.cp311-win_amd64.pyd")
     assert not keep("mitsuba/plugins/sunsky.dll")
+    from tools.stage_render_runtime import OIDN, PLUGINS
+    for name in PLUGINS:
+        assert keep(f"mitsuba/plugins/{name}.dll") and keep(f"mitsuba/plugins/{name}.dylib")
+    for name in ("scalar_rgb", "metal_ad_rgb", "mitsuba_ext", "mitsuba_alias"):
+        assert keep(f"mitsuba/{name}.cpython-311-darwin.so")
+    assert keep("mitsuba/libmitsuba.dylib") and keep("pyoidn/oidn/lib/libOpenImageDenoise.dylib")
+    for name in ("mitsuba/plugins/sunsky.dylib", "mitsuba/llvm_ad_rgb.cpython-311-darwin.so", "mitsuba/mitsuba",
+                 "pyoidn/oidn/lib/libOpenImageDenoise.2.dylib", "pyoidn/oidn/bin/oidnTest"):
+        assert not keep(name)
+    assert {"libOpenImageDenoise_device_cpu.2.5.1.dylib", "OpenImageDenoise_device_cpu.dll"} <= OIDN
 
 
 def test_short_photo_requests_do_not_silently_ignore_other_instructions():
