@@ -84,7 +84,7 @@ Allow **5 GB** for setup. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** an
 
 </details>
 
-**Dress the room** After saving, scroll down the **Library** list on the left to **Decor** or **Appliances** and double-click a sofa, plant or fridge to place it. Select a cabinet and open **Finish, handles and legs** on the right to choose a handle. Click **Realistic** above the drawing to see materials and shadows. None of this changes the boards or cut list, and **Undo** takes it back.
+**Dress the room** After saving, scroll down the **Library** list on the left to **Decor** or **Appliances** and click a sofa, plant or fridge to place it. Select a cabinet and open **Finish, handles and legs** on the right to choose a handle. Click **Realistic** above the drawing to see materials and shadows. None of this changes the boards or cut list, and **Undo** takes it back.
 
 **Curious about rendering?** After saving, choose **Render** at the top. Here is the 650 mm cabinet rendered on the Mac mini. You can skip this on an older PC.
 
