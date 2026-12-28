@@ -134,7 +134,7 @@ Windows x64，i9-13900K，GeForce RTX 4090 24 GB，桌面内置 Python 3.11。�
 
 开发环境用 `uv run --frozen python -m tools.render_benchmark artifacts/photos/timings.json` 重测。测便携版时，可加 `--worker 路径/engine/bin/python.exe --site 路径/site` 指定其运行环境。脚本校验每张图的尺寸、零件清单、版本与哈希。每项的变体、采样、三次测量和中位数会写入一个新的 JSON 文件。
 
-本机旧 Blender 目录占 932.3 MB。Windows 安装包按白名单选择 [Mitsuba 3.9.1](https://pypi.org/project/mitsuba/3.9.1/)、[Dr.Jit 1.5.0](https://pypi.org/project/drjit/1.5.0/)、Manifold 和 [pyoidn](https://pypi.org/project/pyoidn/2.5.1.0/) 的运行文件。这四项完整目录约 221.6 MB，选取后约 105.0 MB，另有 17.9 MB 素材。单位为十进制 MB。数字不含共用的 Python、NumPy、Pillow、CAD 引擎和其他应用组件。软件整体仍包含 FreeCAD。安装目录的 metadata/renderer-runtime.json 可查所选文件、体积、哈希与排除项。macOS 使用完整依赖，不沿用 Windows 的体积和性能数字，本次没有在 Mac 实机验收。
+本机旧 Blender 目录占 932.3 MB。Windows 安装包按白名单选择 [Mitsuba 3.9.1](https://pypi.org/project/mitsuba/3.9.1/)、[Dr.Jit 1.5.0](https://pypi.org/project/drjit/1.5.0/)、Manifold 和 [pyoidn](https://pypi.org/project/pyoidn/2.5.1.0/) 的运行文件。这四项完整目录约 221.6 MB，选取后约 105.0 MB，另有 17.9 MB 素材。单位为十进制 MB。数字不含共用的 Python、NumPy、Pillow、CAD 引擎和其他应用组件。软件整体仍包含 FreeCAD。安装目录的 metadata/renderer-runtime.json 可查所选文件、体积、哈希与排除项。预览版 4 之后的 macOS 版按同一份白名单选取文件，约 112 MB。上面的 Windows 性能数字不适用于 Mac。
 
 ### 素材和原始提示词
 

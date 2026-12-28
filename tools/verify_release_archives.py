@@ -178,6 +178,18 @@ def verify_freecad_signatures(files):
     assert shown.count("TeamIdentifier=289DJRF23X") == len(files), "an engine file lost its FreeCAD project signature"
 
 
+def verify_macos_helpers(app):
+    """Start the packaged Python helpers from the read-only image: the assistant connection, exports and the renderer."""
+    folder = app / "Contents/Resources"
+    env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin"}
+    subprocess.run([str(folder / "mcp"), "--help"], check=True, env=env, stdout=subprocess.DEVNULL, timeout=120)
+    if (folder / "engine").is_dir():
+        code = ("import formamill.job, formamill.skp_preview, mitsuba, pyoidn, manifold3d; "
+                "mitsuba.set_variant('scalar_rgb'); pyoidn.Device()")
+        subprocess.run([str(folder / "worker"), "-c", code], check=True, timeout=120,
+                       env={**env, "FORMAMILL_RUNTIME": str(folder / "engine")})
+
+
 def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, portable=False):
     if not __debug__:
         raise RuntimeError("Archive checks require Python assertions.")
@@ -240,6 +252,7 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
                 assert seal == BUNDLED_ENGINE_SEAL, "bundled FreeCAD is not the pinned 1.1.4 build"
                 signed = [archive.root / BUNDLED_ENGINE]
             verify_freecad_signatures(signed)
+            verify_macos_helpers(app)
         site = root + "site/"
         runtime = json.loads(archive.read("metadata/renderer-runtime.json"))
         assert runtime["versions"] == RENDER_DEPS

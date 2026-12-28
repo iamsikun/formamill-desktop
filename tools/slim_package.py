@@ -51,8 +51,7 @@ PYSIDE = ("QtCore", "QtGui", "QtNetwork", "QtOpenGL", "QtOpenGLWidgets", "QtPrin
 ENGINE_PACKAGES = ("PySide6", "shiboken6", "pivy", "yaml", "ply", "six.py", "lark", "packaging", "defusedxml")
 STDLIB_SKIP = {"site-packages", "lib-dynload", "config-3.11-darwin", "test", "idlelib", "lib2to3", "tkinter",
                "turtledemo", "turtle.py", "ensurepip", "venv",
-               "msilib", "pydoc_data", "distutils", "antigravity.py", "__phello__", "__hello__.py", "_aix_support.py",
-               "_osx_support.py", "__pycache__"}
+               "pydoc_data", "distutils", "antigravity.py", "__phello__", "__hello__.py", "_aix_support.py", "__pycache__"}
 EXTENSION_SKIP = ("_test", "_tkinter", "_msi", "xxlimited", "_ctypes_test", "_xxtestfuzz")
 LANGUAGES = {"en", "zh_CN", "zh_TW"}
 
@@ -72,6 +71,7 @@ class Layout:
     text: tuple              # folders of licences and documentation
     files: tuple
     native: frozenset        # suffixes of native files
+    foreign: frozenset       # standard library modules that only other systems use
     runtime: tuple = ()      # loaded by name at run time, so no import table mentions them
 
     @property
@@ -92,7 +92,7 @@ WINDOWS = Layout(
     plugin="lib/qt6/plugins/{}.dll", text=("doc", "share/licenses"), files=("packages.txt", "bin/qt6.conf"),
     plugins=("platforms/qwindows", "styles/qmodernwindowsstyle", "tls/qschannelbackend",
              "networkinformation/qnetworklistmanager"),
-    native=frozenset({".dll", ".exe", ".pyd"}),
+    native=frozenset({".dll", ".exe", ".pyd"}), foreign=frozenset({"_osx_support.py", "msilib"}),
     runtime=("bin/python3.dll", "bin/opengl32sw.dll", "bin/libEGL.dll", "bin/libGLESv2.dll"))
 MACOS = Layout(
     programs=("bin/freecad", "bin/python", "lib/FreeCAD.so", "lib/FreeCADGui.so"),
@@ -102,7 +102,8 @@ MACOS = Layout(
                                           "pcre2", "qt6")) + ("share/licenses",),
     plugins=("platforms/qcocoa", "styles/qmacstyle", "tls/qsecuretransportbackend",
              "networkinformation/qscnetworkreachability"),
-    native=frozenset({".dylib", ".so"}))
+    # sysconfig imports _osx_support on a Mac, and the assistant connection needs sysconfig.
+    native=frozenset({".dylib", ".so"}), foreign=frozenset({"msilib"}))
 LAYOUTS = {"windows": WINDOWS, "macos": MACOS}
 NATIVE = WINDOWS.native | MACOS.native
 
@@ -252,12 +253,13 @@ def select(engine, layout=WINDOWS):
         tree(name)
     keep |= set(layout.files)
     base = engine / layout.stdlib
+    unused = STDLIB_SKIP | layout.foreign
     stdlib = set()
     for folder, folders, files in os.walk(base):
         parts = Path(folder).relative_to(base).parts
-        folders[:] = [f for f in folders if f not in {"__pycache__", "test"} and (parts or f not in STDLIB_SKIP)]
+        folders[:] = [f for f in folders if f not in {"__pycache__", "test"} and (parts or f not in unused)]
         stdlib |= {PurePosixPath(*parts, f).as_posix() for f in files
-                   if (parts or f not in STDLIB_SKIP) and not f.endswith(".orig")}
+                   if (parts or f not in unused) and not f.endswith(".orig")}
     return keep, stdlib, {k: sorted(v) for k, v in sorted(outside.items())}
 
 

@@ -117,7 +117,7 @@ def fake_engine(root, layout):
               for p in (*slim_package.ENGINE_PACKAGES, "scipy")),
             *(f"{folder}/a.txt" for folder in layout.text), *layout.files, "share/qt6/translations/qtbase_zh_CN.qm",
             "share/qt6/translations/qtbase_de.qm", f"{layout.stdlib}/os.py", f"{layout.stdlib}/json/__init__.py",
-            f"{layout.stdlib}/idlelib/a.py", f"{layout.stdlib}/unittest/test/a.py"]
+            f"{layout.stdlib}/idlelib/a.py", f"{layout.stdlib}/_osx_support.py", f"{layout.stdlib}/msilib/__init__.py", f"{layout.stdlib}/unittest/test/a.py"]
     for name, data in [*((n, binary) for n in names), *((n, b"") for n in text)]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(data)
@@ -133,14 +133,16 @@ def test_both_platforms_ship_the_same_contents(tmp_path):
         assert own <= keep
         common = set()
         for path in keep - own - set(layout.files) - {f"{t}/a.txt" for t in layout.text}:
-            for old, new in ((layout.packages, "packages"), (layout.extensions, "extensions"), (layout.data + "/", "data/"),
+            for old, new in ((layout.packages, "packages"), (layout.extensions, "extensions"),
+                             (layout.data + "/Mod", "data/Mod"), (layout.data + "/Gui", "data/Gui"),
                              (layout.tagged, ""), (layout.module, "")):
-                path = path.replace(old, new) if old != "bin/" else path
+                path = path.replace(old, new)
             path = path.replace("/lib", "/").removesuffix(".dll").removesuffix(".dylib").removesuffix(".exe")
             common.add(path.replace("lib/FreeCAD", "bin/FreeCAD"))
         shipped[name] = common
     assert shipped["windows"] == shipped["macos"] and len(shipped["macos"]) > 80
-    assert modules["windows"] == modules["macos"] == {"os.py", "json/__init__.py"}
+    assert modules["windows"] == {"os.py", "json/__init__.py"}
+    assert modules["macos"] == modules["windows"] | {"_osx_support.py"}
     assert not any("Fem" in n or "scipy" in n or "QtQuick" in n or "TestPart" in n for n in shipped["macos"])
 
 

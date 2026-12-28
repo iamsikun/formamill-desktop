@@ -19,9 +19,35 @@ Use the **SHA256SUMS.txt attached to each release** to check its file. The insta
 - Keep projects outside the program directory. Windows still uses local profile storage for settings, history and credentials. Treat a removable drive with design files and exports as private.
 - The Mac wrapper is ad-hoc signed and unnotarized. The bundled FreeCAD app retains its upstream signature. The scalar renderer reads raw RGB and sample weights to avoid a JIT conversion in the signed Python process.
 
+## One foundation for Windows and macOS
+
+Both apps run the same FormaMill source on the same official FreeCAD 1.1.4 release. The two FreeCAD builds list 222 libraries in common. 218 have the same version, including Qt 6.8.3, OpenCascade 7.8.1, Coin 4.0.3, VTK 9.3.1 and Python 3.11.14. The four that differ (CalculiX, libclang, libintl, SVT-AV1) are not used by FormaMill's code.
+
+Preview 4 still packages them differently: Windows ships a reduced engine and macOS ships all of FreeCAD. Builds after Preview 4 share this too:
+
+- `tools/slim_package.py` holds one list of workbenches, Qt modules and Python packages for both systems. A small `Layout` per system says where its FreeCAD build keeps them. Add something to the list and both systems get it.
+- `tools/stage_render_runtime.py` picks the same renderer files for both.
+- `uv.lock` installs one version of every library on both. Until now NumPy was 2.3.5 on Windows and 2.4.6 on macOS.
+- The app folders match: `engine/`, `site/` and `root/`, inside `FormaMill.app/Contents/Resources` on a Mac.
+- Tests fail if the two systems would ship different contents or library versions.
+
+What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS). The Metal files ship but the app does not use them yet, so a Mac still renders on its processor.
+
+| macOS package | Preview 4 | After |
+| --- | ---: | ---: |
+| Disk image | 875 MB | 237 MB |
+| Installed app | 2.9 GB in 37,900 files | 0.7 GB in 4,700 files |
+| Start to a ready window, median of 7 | 1.52 s | 0.88 s |
+| Memory after start | 700 MB | 323 MB |
+| Start of a background worker | 0.73 s | 0.25 s |
+
+The start and memory rows were measured on the Mac mini with the same FormaMill code and only the engine exchanged. The worker row compares with Preview 2.
+
+Every native engine file keeps the FreeCAD project's own signature, and the release check verifies each one. It also starts the assistant connection and the renderer from the finished disk image. `--full-engine` still builds the complete engine for either system.
+
 ## How the Windows package got smaller
 
-`tools/slim_windows.py` reduces the Windows package after staging.
+`tools/slim_package.py` reduces the package after staging. It was called `tools/slim_windows.py` in Preview 3 and 4.
 
 | | Preview 2 | Preview 3 and 4 |
 | --- | ---: | ---: |
