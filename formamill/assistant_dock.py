@@ -12,7 +12,7 @@ from .agent_bridge import Bridge
 from .agent_desktop import DocumentObserver, MainQueue, create_service
 from .agent_providers import (PROVIDER_DEFAULTS, ImageInput, Provider, ProviderConfig, clear_api_key, load_config,
                               save_config, set_api_key)
-from .agent_service import LOCAL, ApprovalCards, ToolError
+from .agent_service import DRAFTS, LOCAL, ApprovalCards, ToolError
 from .desktop_locale import chinese, local
 from .design_agent import Conversation, Limits, measurements, run_turn
 from .domain import DesignError
@@ -436,7 +436,8 @@ class AssistantDock(Qt.QDockWidget):
         owner, (action, args) = card.owner, card.value
         labels = {"undo": ("Undo last edit", "撤销最近编辑"), "redo": ("Redo last edit", "重做最近编辑"),
                   "export_job": ("Export reference job", "导出参考工单"), "render": ("Render design", "渲染工程"),
-                  "save": ("Save project", "保存工程")}
+                  "save": ("Save project", "保存工程"),
+                  "look": (f"Draw up to {args.get('drafts', DRAFTS)} small pictures", f"绘制最多 {args.get('drafts', DRAFTS)} 张小图")}
         en, zh = labels.get(action, (action, action))
         prefix = local("Confirm: ", "确认：") if owner == LOCAL else local("External assistant requests: ", "外部助手请求：")
         detail = ""

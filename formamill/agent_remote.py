@@ -40,7 +40,7 @@ TOOL_SCOPES = {
                      "operation_status"), READ),
     **dict.fromkeys(("preview", "commit", "discard", "undo", "redo",
                      "save", "retry_save", "cancel", "resolve"), WRITE),
-    **dict.fromkeys(("render", "export_job", "read_artifact"), ARTIFACTS),
+    **dict.fromkeys(("render", "look", "export_job", "read_artifact"), ARTIFACTS),
 }
 SESSION_REFERENCES = {"commit", "discard", "operation_status", "cancel", "read_artifact"}
 PATH_FIELDS = {"path", "output_path", "local_path", "native_path", "portable_path",
@@ -563,7 +563,7 @@ class DeviceWorker:
 
     @staticmethod
     def _requires_write(name):
-        return TOOL_SCOPES[name] == WRITE or name in {"render", "export_job"}
+        return TOOL_SCOPES[name] == WRITE or name in {"render", "look", "export_job"}
 
     def check(self):
         self.client.get(self.device_path + "/status", headers=self.headers).raise_for_status()

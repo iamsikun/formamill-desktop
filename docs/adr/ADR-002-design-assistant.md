@@ -8,6 +8,8 @@ A Qt queue runs document operations serially. Models run outside that queue and 
 
 Before writing a native transaction, persist the idempotency intent. Record a completed application before attempting autosave. An unresolved intent is an unknown result; do not replay it automatically. Return the original receipt on duplicate calls, including after Undo. Treat native save, portable save and external artifact publication as separate outcomes. Undo and Redo use FreeCAD history.
 
+Amendment, 2026-12-28: drafts. A model that cannot see its design cannot improve it, and an approval for every small picture would stop it after each try. One approval in the Dock therefore allows a limited number of `look` drafts for one connection: 10 by default, never more than 30. The count is always visible and can be withdrawn. A draft is drawn on this computer from the open design or from a copy with trial commands. It never writes the project, is not a manufacturing record and is deleted afterwards. Every change to the design, every full render and every export still needs its own approval.
+
 Implementation and acceptance order:
 
 1. Freeze the cases in `fixtures/agent/acceptance.json`. Build the command kernel, native state and Qt queue, Dock, and a local MCP round trip. Exercise the actual FreeCAD document, read back geometry and Undo.

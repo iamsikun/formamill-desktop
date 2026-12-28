@@ -32,6 +32,17 @@ Pass the four fields from `summary` and an optional `settings` object to `render
 3. Poll `operation_status` with the returned `operation` until ready, failed or canceled. Report stale results as previous revisions. The initiating client can `cancel` its own active task.
 4. Use `read_artifact` with the returned opaque `artifact` ID. A complete `*-preview.jpg` fits one 64 KiB read and has an inline MCP image. For a PNG, concatenate the decoded chunks until `next_offset` is null and verify the SHA-256. The optional `*-mask.png` covers the product including glass. If `*-foreground.png` is also present, use it for staging with props. White pixels must be preserved. These are grayscale coverage images, not an image editor's alpha-channel convention.
 
+### Look before you propose
+
+`look` draws one small local picture so that a model can see a design and correct it before the operator reads a proposal.
+
+- Pass the four binding fields, an optional `settings` object as in `render`, and optional `commands`. The commands are tried on a copy. Nothing reaches the open document, and commands that change manufacturing scope are refused.
+- The first call returns `APPROVAL_REQUIRED`. One approval allows several drafts for this connection, 10 by default and at most 30 with `drafts`. The approval card shows the number, the status bar shows how many are left, and **Stop** takes them back at once. The budget ends with the connection. `render` and `export_job` still need an approval each.
+- Poll `operation_status`, then `read_artifact` on the `-labels.jpg`. It fits one 64 KiB read. Its numbers match the `facts` in the status, which also hold measured problems: burnt or black areas, a product that is too small or cut off, items through cabinets and blocked doors.
+- Improve at most three times and keep the better round. Then use `preview` as usual. Only the latest drafts are kept, and all are deleted when FormaMill closes.
+
+A project can also hold a room, lights, saved cameras and house rules. `SetRoom`, `SetLight`, `SetCamera`, `RemoveStaging` and `SetRule` are ordinary commands: they go through `preview`, approval and Undo. A design that breaks a house rule is reported with the other issues.
+
 The optional `aisle` view uses a level wide-angle camera between two facing runs of tall cabinets. It requires a clear passage and cannot be combined with a single-cabinet or part focus. The application's design-view orientation is a local-only setting.
 
 The desktop assistant can return `status: "render"` with zero design commands and an optional recipe. Styling never commits an edit. The operator can adjust the proposed settings locally before starting the worker. The desktop AI page can composite an imported empty room offline. Optional online generation requires a separate, explicit operator action in the desktop dialog. The displayed text and image options go to the OpenAI Images API with its own API credentials. MCP clients cannot start this billed request, supply a credential or specify a URL. The request carries no product images or project files.

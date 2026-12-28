@@ -125,6 +125,18 @@ class Studio(Qt.QDialog, RenderSession):
         menu.addAction(tr("Open in new panel…", "在新窗口载入配方…", "在新視窗載入配方…"), self._open_settings)
         self.styles.setMenu(menu)
         top.addWidget(self.styles)
+        self.explore = Qt.QToolButton(objectName="FMRenderExplore")
+        self.explore.setText(tr("Explore", "互动与风格", "互動與風格"))
+        self.explore.setPopupMode(Qt.QToolButton.InstantPopup)
+        wider = Qt.QMenu(self.explore)
+        wider.addAction(tr("Photo to relight and repaint…", "可调灯光、换饰面的照片…", "可調燈光、換飾面的照片…"), lambda: self._explore("living"))
+        wider.addAction(tr("Room to walk through…", "可走动的房间…", "可走動的房間…"), lambda: self._explore("walk"))
+        wider.addAction(tr("Nine looks…", "九种风格…", "九種風格…"), lambda: self._explore("looks"))
+        wider.addAction(tr("Match a reference photo…", "参考一张照片…", "參考一張照片…"), lambda: self._explore("match"))
+        wider.addSeparator()
+        wider.addAction(tr("Open a customer's choice…", "打开客户的选择…", "開啟客戶的選擇…"), self._choices)
+        self.explore.setMenu(wider)
+        top.addWidget(self.explore)
         self.toggle = Qt.QPushButton(objectName="FMRenderAdvanced")
         self.toggle.setIcon(theme.icon("settings"))
         self.toggle.clicked.connect(lambda: self.mode(not self.advanced))
@@ -271,6 +283,9 @@ class Studio(Qt.QDialog, RenderSession):
         room.addRow(tr("Time of day", "时间", "時間"), self.light)
         self.exposure = spin(-2, 2, r["exposure"], " EV", 2)
         room.addRow(tr("Exposure", "曝光"), self.exposure)
+        self.true = Qt.QCheckBox(tr("True colour, for comparing finishes", "真实色彩，便于比对饰面", "真實色彩，便於比對飾面"))
+        self.true.setChecked(r["tone"] == "true")
+        room.addRow(self.true)
         self.lighting = spin(0, 150, r["lighting"], " %")
         room.addRow(tr("Shelf lights", "柜内灯带", "櫃內燈帶"), self.lighting)
         self.floor = combo(("planks", "parquet", "plain", "marble"), r["floor"], "floor")
@@ -510,6 +525,70 @@ class Studio(Qt.QDialog, RenderSession):
             except (ValueError, OSError, RuntimeError, RecursionError) as exc:
                 self.status.setText(str(exc))
 
+    # ------------------------------------------------------------------ interactive files, looks and customers
+    @property
+    def keys(self):
+        """Where this computer keeps the key that signs customer offers."""
+        return self.service.journal.path.parent
+
+    def _explore(self, kind):
+        try:
+            self._check_binding()
+            self._cancel()
+            if kind in ("living", "walk"):
+                from .render_share import ShareWindow
+                self.child = ShareWindow(self, kind)
+            else:
+                from .render_looks import LooksWindow, from_photo
+                ideas = None
+                if kind == "match":
+                    path, _ = Qt.QFileDialog.getOpenFileName(self, tr("Match a reference photo", "参考一张照片", "參考一張照片"), "",
+                                                             "PNG / JPEG (*.png *.jpg *.jpeg)")
+                    if not path:
+                        return
+                    ideas = from_photo(Path(path), {slot(r) for r in self.rows if r["material"] != "REF_GLASS_6"})
+                self.child = LooksWindow(self, ideas)
+            self.child.show()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.setText(str(exc))
+
+    def propose(self, commands, summary):
+        """Open commands as an ordinary proposal. Nothing changes before the user applies it."""
+        self._check_binding()
+        from ...shell import current
+        shell = current()
+        if shell is not None and shell.assistant is not None:
+            shell.assistant.ensure_hooked()
+            shell.assistant.add_fix(commands, summary)
+        else:
+            self.service.preview_local(self.binding, commands)
+        self.status.setText(tr("Ready to review in the design window.", "已在设计窗口中等待审阅。", "已在設計視窗中等待審閱。"))
+        self.parentWidget().activateWindow()
+
+    def ask_about(self, part):
+        """The clicked part goes with the words."""
+        from ...shell import current
+        shell = current()
+        if shell is None or shell.palette is None:
+            return
+        self.service.host.highlight(self.service.host.active(), [part.split("/")[0]])
+        shell.palette.open(ask=True, text=part + ": ")
+
+    def _choices(self):
+        from ...render import offer
+        path, _ = Qt.QFileDialog.getOpenFileName(self, tr("Open a customer's choice", "打开客户的选择", "開啟客戶的選擇"), "",
+                                                 "FormaMill (*.fmchoice.json *.json)")
+        if not path:
+            return
+        try:
+            with Path(path).open("rb") as stream:
+                commands, seen = offer.read(stream.read(offer.LIMIT + 1), self.binding["project"], offer.key(self.keys))
+            note = "" if seen == self.binding["revision"] else tr(" The design changed after they saw it.", " 客户查看后工程有变更。",
+                                                                  " 客戶查看後工程有變更。")
+            self.propose(commands, tr("Customer's choice.", "客户的选择。", "客戶的選擇。") + note)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.setText(str(exc))
+
     def _with_mask(self):
         self.mask.setChecked(True)
         if self.timer.isActive() and self.draft:
@@ -711,7 +790,8 @@ class Studio(Qt.QDialog, RenderSession):
         data.update(lens_mm=self.lens.value(), zoom=self.zoom.value(), exposure=self.exposure.value(), lighting=self.lighting.value(),
                     views=[key for key, box in self.views.items() if box.isChecked()],
                     isolate=self.isolate.isChecked(), product_mask=self.mask.isChecked(),
-                    decor=self.decor.isChecked(), finishes=list(self.overrides.values()))
+                    decor=self.decor.isChecked(), finishes=list(self.overrides.values()),
+                    tone="true" if self.true.isChecked() else "photo")
         if self.canvas.isChecked():
             data["canvas_view"] = self.canvas_pose
         elif self.angle.value() > -66:

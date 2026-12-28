@@ -31,6 +31,30 @@
 
 想突出一个柜子，又希望其他柜体出现在旁边时，在高级设置里选取景对象，保持 **仅拍所选** 关闭。空间很窄时，相机会尽量停在柜体之间，必要时改变视角范围。特写优先寻找没有遮挡的角度，手动指定角度时沿原方向调整距离。软件不会为了透视到后方而删除柜体，若相邻物体挡住了目标，可改用 **仅拍所选**。
 
+## 拍摄 SketchUp 文件
+
+点顶栏菜单或开始页的 **拍摄 SketchUp 文件**，选一个 `.skp`。软件在本机读取，不需要安装 SketchUp，也不会改动原文件。
+
+1. 文件里保存的每个场景会先出一张小图。勾选要用的场景，点 **保存照片** 得到成片。
+2. 灯光自动补充：窗外日光、天花筒灯、层板灯带，以及文件里已有的灯具。每组都能关闭或调强弱。文件没有地面或天花时会自动补上，也可以关闭。
+3. 材质名称决定表面质感，例如 WOOD 按木材处理，镜子会反光。猜错时在 **材质** 列表里改。
+4. **相机被挡住** 的场景会自动向前移动。实在移不开的会标明，不会悄悄换成别的角度。
+5. 需要核对颜色时勾选 **真实色彩**。
+
+这些照片只供观看。从 SketchUp 读到的内容不会变成柜体、拆单或报价。要继续设计和生产，请用导入功能。读过的文件会留一份缓存，再次打开会快很多。
+
+## 互动照片、漫游和风格
+
+在渲染窗口点 **互动与风格**。
+
+- **可调灯光、换饰面的照片**　生成一个 HTML 文件，手机和电脑都能离线打开。可以分别调日光、顶灯和灯带，换门板饰面，透视柜内，环视房间。光线已提前算好，拖动时没有等待。
+- **可走动的房间**　生成一个可在浏览器里走动的 HTML 文件，画面比照片简单。
+- **九种风格**　同一设计换九种房间、光线和饰面。可以取第一张的房间、第二张的光线、第三张的饰面，合成一种。点 **用于工程** 后仍需批准。
+- **参考一张照片**　从照片读出明暗、冷暖和主色，给出四种接近的搭配。照片不会离开电脑，也不会放进成片。
+- **打开客户的选择**　客户在 HTML 里选好饰面后可下载一个小文件发回。软件确认它来自这个工程发出的文件，再变成一个待批准的提案。
+
+**发给客户之前** 先看窗口里的内容清单。HTML 默认不含板件名称、尺寸和价格，需要时再勾选。场景名称会显示在文件里。任何人拿到 HTML 都能打开，撤不回来。
+
 ## 和助手合作
 
 可在设计助手里输入下面的短句，审阅后再点预览或出图。中英文常用短句可以在本地解析。遇到含糊或额外要求时，使用当前配置的模型。修改工程和出渲染图应分两次提出。
@@ -51,7 +75,7 @@
 4. 想用 ChatGPT 或其他生图工具，也可点 **导出原图、蒙版和提示词**，在选定文件夹下得到独立目录，只有 `product.png`、`mask.png`、`prompt.txt`。白色区域为需要保留的产品和前景摆件。自行把这三份文件交给所选服务，请它生成同机位的**空房间**。避免上传未获许可的客户图片。保存后点 **导入背景并合成**。
 5. 滚轮或滑杆放大背景，拖动对齐地面。产品位置和分辨率保持原样。纯白区用原图像素，灰边按覆盖率混合。原图的玻璃反射、摆件投影和光向不会随背景重新计算。柔和投影是可关的二维近似。对比后另存一张合成图，原图、清单和任务回执保持不变。
 
-![竖向室内背景](../formamill/render/assets/salon.png)
+![竖向室内背景](../formamill/render/assets/salon.jpg)
 
 ## 配方和批量出图
 
@@ -92,8 +116,10 @@ uv run --frozen python -m formamill.render artifacts/photos/walk_in.fmill artifa
 | `canvas_view` | 仅限本地。含世界坐标下互相垂直的两个单位向量 `back`、`up` 和布尔值 `orthographic`。只与单个 `overview` 配合，不能同时指定 `angle` |
 | `focus` / `isolate` | 模块或零件 ID，和是否隐藏其他产品。孤立时必须指定焦点 |
 | `angle` / `lens_mm` / `zoom` | 自动或 −65 到 65 度，正值从右拍。焦距 24–100 mm。取景比例 70–160%，大于 100% 可能裁掉产品。正立面为正交投影 |
+| `tone` | `photo` 像相机照片，`true` 保持饰面颜色准确，便于对比样板 |
 | `key` / `exposure` / `lighting` | `left` 或 `right`。曝光 −2 到 +2 EV，柜灯强度 0–150%，0 为关闭 |
 | `floor` / `wall` | 地板可选 planks、parquet、plain、marble。墙面可选 white、ivory、taupe、graphite、sage |
+| `light` | `morning`、`noon`、`evening`，早晨、正午和傍晚 |
 | `decor` / `product_mask` | 布尔值。纯色摄影棚禁用布景。开启蒙版会额外输出独立灰度 PNG |
 | `finishes` | 最多 24 条，按零件 ID、模块 ID、材料 SKU、部位的优先级匹配。部位为 fronts、body、counter。玻璃保持透明 |
 | `finish` / `color` / `roughness` | oak、walnut、marble、ivory、white、taupe、sage、graphite、blue、brass。可选 sRGB 十六进制颜色和 0.05–1 的粗糙度 |
@@ -117,7 +143,7 @@ uv run --frozen python -m formamill.render artifacts/photos/walk_in.fmill artifa
 
 语言选择按工作量划分。几何布尔由 [Manifold](https://github.com/elalish/manifold) 或 OCCT 执行。光线求交、采样、积分与降噪使用编译好的原生库，GPU 分批渲染并用 OptiX 的反照率和法线引导降噪，CPU 由 [Intel Open Image Denoise](https://www.openimagedenoise.org/) 处理。Python 复用现有的 FreeCAD 接口、Qt UI、任务和 MCP 协议，图像变换使用数组运算与原生库，程序没有用 Python 逐光线计算光照。重型依赖在单独的进程内加载，可取消，也避免与 CAD 主进程的动态库互相干扰。
 
-默认 `--device auto` 优先尝试可用 CUDA，普通 GPU 初始化或运行异常会改用 CPU 重试。可用 `--device cpu` 或环境变量 `FORMAMILL_RENDER_DEVICE=cpu` 固定到 CPU。显卡驱动导致的进程异常退出可能需要人工重试。暂未实现 AMD、Intel 或 Apple GPU 加速。Windows 有时会记录 LLVM 探测警告，本应用使用 scalar_rgb 或 cuda_ad_rgb。若出图失败，检查任务目录中的 `worker.log` 和剩余内存。
+默认 `--device auto` 依次尝试 NVIDIA 显卡、Apple 芯片的显卡和 CPU，普通 GPU 初始化或运行异常会改用 CPU 重试。可用 `--device cpu` 或环境变量 `FORMAMILL_RENDER_DEVICE=cpu` 固定到 CPU。显卡驱动导致的进程异常退出可能需要人工重试。暂未实现 AMD 或 Intel GPU 加速。Windows 有时会记录 LLVM 探测警告，本应用使用 scalar_rgb、cuda_ad_rgb 或 metal_ad_rgb。若出图失败，检查任务目录中的 `worker.log` 和剩余内存。
 
 ### 实际测量
 
@@ -134,7 +160,7 @@ Windows x64，i9-13900K，GeForce RTX 4090 24 GB，桌面内置 Python 3.11。�
 
 开发环境用 `uv run --frozen python -m tools.render_benchmark artifacts/photos/timings.json` 重测。测便携版时，可加 `--worker 路径/engine/bin/python.exe --site 路径/site` 指定其运行环境。脚本校验每张图的尺寸、零件清单、版本与哈希。每项的变体、采样、三次测量和中位数会写入一个新的 JSON 文件。
 
-本机旧 Blender 目录占 932.3 MB。Windows 安装包按白名单选择 [Mitsuba 3.9.1](https://pypi.org/project/mitsuba/3.9.1/)、[Dr.Jit 1.5.0](https://pypi.org/project/drjit/1.5.0/)、Manifold 和 [pyoidn](https://pypi.org/project/pyoidn/2.5.1.0/) 的运行文件。这四项完整目录约 221.6 MB，选取后约 105.0 MB，另有 17.9 MB 素材。单位为十进制 MB。数字不含共用的 Python、NumPy、Pillow、CAD 引擎和其他应用组件。软件整体仍包含 FreeCAD。安装目录的 metadata/renderer-runtime.json 可查所选文件、体积、哈希与排除项。预览版 4 之后的 macOS 版按同一份白名单选取文件，约 112 MB。上面的 Windows 性能数字不适用于 Mac。
+本机旧 Blender 目录占 932.3 MB。Windows 安装包按白名单选择 [Mitsuba 3.9.1](https://pypi.org/project/mitsuba/3.9.1/)、[Dr.Jit 1.5.0](https://pypi.org/project/drjit/1.5.0/)、Manifold 和 [pyoidn](https://pypi.org/project/pyoidn/2.5.1.0/) 的运行文件。这四项完整目录约 221.6 MB，选取后约 105.0 MB，另有约 9 MB 素材。单位为十进制 MB。数字不含共用的 Python、NumPy、Pillow、CAD 引擎和其他应用组件。软件整体仍包含 FreeCAD。安装目录的 metadata/renderer-runtime.json 可查所选文件、体积、哈希与排除项。预览版 4 之后的 macOS 版按同一份白名单选取文件，约 112 MB。上面的 Windows 性能数字不适用于 Mac。
 
 ### 素材和原始提示词
 
@@ -142,18 +168,18 @@ Windows x64，i9-13900K，GeForce RTX 4090 24 GB，桌面内置 Python 3.11。�
 
 以下为内置 ImageGen 工具生成的布景，未走命令行生图。两张空房间的参考小图来自合成厨房和单独玻璃柜的本地渲染，未向工具提供客户工程或竞品图。AI 生成的布景来自以下完整提示词。
 
-#### [挂画](../formamill/render/assets/persimmons.png)
+#### [挂画](../formamill/render/assets/persimmons.jpg)
 
 Create a single original fine-art giclée print for a warm contemporary kitchen gallery, portrait 4:5. Entire image is the flat artwork, straight-on full bleed to all edges, no frame, no room, no typography, no signature. Abstract still life of a deep charcoal stoneware pitcher, two burnt sienna persimmons and a single olive branch of delicate dark leaves, asymmetrical silhouettes in hand-painted gouache and torn translucent rice paper collage. Mix quiet warm bone paper negative space, soft pale clay blush, dusty olive, black ink, small ochre accents. Confident spare shapes, rich dry brushwork, tactile grain, bold large-scale composition that reads across a room. No photorealism.
 
-#### [庭院](../formamill/render/assets/courtyard.png)
+#### [庭院](../formamill/render/assets/courtyard.jpg)
 
 A full-bleed, photographic exterior view into a tranquil contemporary landscaped courtyard, as seen at eye level from inside a ground-floor modern home. Landscape 16:9 image. The entire image contains ONLY the outdoor garden. No windows or window frames in the picture, no interior walls, no text, no people, no furniture. At left a striking slender branching olive tree with loose clusters of delicate green leaves lit from behind by bright late morning sunlight, its irregular trunk rooted in pale gravel just below the frame. At right a second slender leafy tree adjacent to a tall organically shaped dark grey rock, airy green Japanese maples and low grasses. Pale warm off-white matte limestone boundary wall filling the middle distance, a small patch of sunlit leaf shadows on the wall. Layered elegant soft-focus sage-green foliage, luminous high-key natural light, pale silvery bokeh highlights and touches of warm gold, fresh and peaceful, not oversaturated. Ultra-realistic high-end architectural landscape photography, grounded and editorial. Balanced natural detail on both far left and far right. No black bars, no borders, no branding.
 
-#### [竖幅空房间](../formamill/render/assets/salon.png)
+#### [竖幅空房间](../formamill/render/assets/salon.jpg)
 
 Create a premium architectural photograph as a clean BACKGROUND PLATE for the vertical 4:5 product image provided, with the same framing, field of view and perspective. The existing glass-front cabinet is only a positioning reference. Remove the entire cabinet and leave the full central area EMPTY so the exact original product can be composited back. Preserve an extremely subtle realistic soft contact shadow on the floor matching the footprint of the original cabinet, spanning 30 to 67 percent horizontally at around 88 percent image height. The room should read as a high-end quiet contemporary Milanese apartment, ivory travertine slab flooring, warm mushroom lime-plaster back wall, delicate afternoon tree shadows across the wall from soft window light on the left, a tall black steel window with softly sunlit olive trees outside and a sheer linen curtain on the far left, a slim sculptural dark bronze floor lamp with an off-white linen dome on the far right (in the rightmost 18% only), the very edge of a rust velvet lounge chair in the bottom right corner. Retain the wall-floor junction towards the bottom of the image with a slight downward slope to the right as in the source. Height of camera approximately 1.4 m, architectural verticals, high-end furniture catalogue styling, rich subtle tactile details, light quiet luxury. No central objects, no furniture in the middle, no cabinets, no shelves, no paintings, no people, no text, no logo. One single full-bleed 4:5 vertical photograph.
 
-#### [横幅空房间](../formamill/render/assets/hills.png)
+#### [横幅空房间](../formamill/render/assets/hills.jpg)
 
 Create a clean landscape BACKGROUND PLATE for a high-end furniture campaign, exactly 16:9 wide as in the reference. Remove the complete cabinet, including the countertop, backsplash and plinth. There must be absolutely no cabinets and no furniture in the scene. Keep the same eye level and framing with a very subtle slope of the floor-wall junction higher on the left. Leave the whole center of the room completely empty for compositing back the exact source cabinet in our 3D product photography app. Photograph a tranquil modernist hillside retreat. In the middle, spanning 70% of the image, a long warm charcoal-grey limewash plaster wall with soft raking afternoon sun, tiny recessed spotlights forming soft light scallops near the top and subtle irregular shadows of the surrounding trees. At the very far left edge a tall bronze-framed floor-to-ceiling open window (about 17% of the image width) looking onto blue-green Italian hills with a beautifully lit olive tree. At the very far right a narrow screen of sophisticated dark stained oak vertical fins with a warm integrated light. Large pale warm grey terrazzo floor catching soft reflections of the trees and stretching from 80% height to the bottom edge. Serene luxury, professional interior photography shot on a medium format tilt shift lens, parallel verticals, rich natural textures, hyper-realistic, natural dynamic range. No people, no signage, no text, no artwork, no freestanding objects. One full-bleed wide 16:9 photograph, no letterboxing.

@@ -225,7 +225,7 @@ def summarize(proposal, lang="en"):
     fields = proposal["change"]["fields"]
     parts, visual = summary_parts(fields, lang)
     parts, extra = parts[:4], max(0, len(parts) - 4)
-    rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models") and "fittings" not in row["field"]]
+    rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models", "staging", "limits") and "fittings" not in row["field"]]
     shown = 0
     for row in rest[:4]:
         path = row["field"]
@@ -245,6 +245,11 @@ def summarize(proposal, lang="en"):
 add({
     "action.export_job": ("Export reference job", "导出参考工单", "匯出參考工單"),
     "action.render": ("Render the design", "渲染工程", "算圖工程"),
+    "action.look": ("Draw up to {n} small pictures to check its ideas. They stay on this computer and change nothing. Saving, "
+                    "exporting and edits still ask each time.",
+                    "绘制最多 {n} 张小图来检查方案。图片留在本机，不改动工程。保存、导出和修改仍需逐次批准。",
+                    "繪製最多 {n} 張小圖來檢查方案。圖片留在本機，不改動工程。儲存、匯出和修改仍需逐次核准。"),
+    "status.drafts": ("{n} drafts left · Stop", "草图余 {n} 张 · 停止", "草圖餘 {n} 張 · 停止"),
     "action.save": ("Save the project", "保存工程", "儲存工程"),
     "action.undo": ("Undo the last edit", "撤销最近编辑", "復原最近編輯"),
     "action.redo": ("Redo the last edit", "重做最近编辑", "重做最近編輯"),

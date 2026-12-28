@@ -157,7 +157,7 @@ class Composition(Qt.QDialog):
         self.setWindowTitle(tr("AI backdrop", "AI 换背景", "AI 換背景"))
         self.folder, self.view, self.left = folder, view, key == "left"
         self.hero, self.matte = images(folder, view)
-        self.path = background or ASSETS / ("hills.png" if self.hero.width() > self.hero.height() else "salon.png")
+        self.path = background or ASSETS / ("hills.jpg" if self.hero.width() > self.hero.height() else "salon.jpg")
         self.plate = read_image(self.path)
         self.centre = (.5, .5)
         self.finish = QtCore.QTimer(self, singleShot=True, interval=240)

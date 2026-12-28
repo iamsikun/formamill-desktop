@@ -36,6 +36,10 @@ add({
     "vis.sum.removed": ("{id}: {name} removed", "{id}：移除{name}", "{id}：移除{name}"),
     "vis.sum.set": ("{what} → {name}", "{what} → {name}", "{what} → {name}"),
     "vis.sum.model": ("model “{name}” designed", "已设计模型“{name}”", "已設計模型「{name}」"),
+    "vis.sum.set_room": ("room for photos updated", "拍摄房间已更新", "拍攝房間已更新"),
+    "vis.sum.set_lights": ("photo light {id}", "拍摄灯具 {id}", "拍攝燈具 {id}"),
+    "vis.sum.set_cameras": ("saved camera {id}", "已存镜头 {id}", "已存鏡頭 {id}"),
+    "vis.sum.set_limits": ("project rule {id}", "工程规则 {id}", "工程規則 {id}"),
     "prop.effect.visual": ("looks only: {items} items, {fittings} fittings, {look} finish or light settings",
                            "外观：{items} 件物品，{fittings} 项配件，{look} 项饰面或光线", "外觀：{items} 件物品，{fittings} 項配件，{look} 項飾面或光線"),
 })
@@ -164,7 +168,7 @@ def effects(fields):
         elif "fittings" in path:
             at = path.index("fittings")
             fittings |= {(path[1], path[at + 1])} if len(path) > at + 1 else {(path[1], k) for v in values for k in v}
-        elif path[0] == "look":
+        elif path[0] in ("look", "staging"):
             look += 1
     return {"items": len(items), "fittings": len(fittings), "look": look}
 
@@ -176,8 +180,21 @@ def summary_parts(fields, lang="en"):
     def name(key):
         return models.label({"models": {}}, key, lang) if key in models.CATALOG else key
 
+    touched = {}                         # each photo light, camera or rule once, however many of its fields changed
     for row in fields:
         path, before, after = row["field"], row["before"], row["after"]
+        if path[0] in ("staging", "limits"):
+            used += 1
+            groups = path[1:] if path[0] == "staging" else ["limits", *path[1:]]
+            value = after if after is not None else before
+            if not groups:                               # the whole block appeared or went away
+                groups_found = [(g, k) for g, rows in value.items() for k in (rows if g != "room" else [""])]
+            elif len(groups) == 1 and groups[0] != "room":
+                groups_found = [(groups[0], k) for k in value]
+            else:
+                groups_found = [(groups[0], groups[1] if groups[0] != "room" else "")]
+            touched.update(dict.fromkeys(groups_found))
+            continue
         if path[0] == "models" and len(path) <= 2 and isinstance(after, dict):
             for m in (after.values() if len(path) == 1 else [after]):
                 parts.append(text("vis.sum.model", lang, name=m["label"]))
@@ -214,4 +231,4 @@ def summary_parts(fields, lang="en"):
         else:
             continue
         used += 1
-    return parts, used
+    return parts + [text(f"vis.sum.set_{group}", lang, id=key) for group, key in touched], used

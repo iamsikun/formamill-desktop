@@ -21,6 +21,7 @@ LOCAL = "desktop"
 DOC = {"document": ID}
 BINDING = {**DOC, "project": ID, "revision": ID, "sequence": number(0, 2**53 - 1)}
 PROPOSAL = {"proposal": ID}
+DRAFTS, DRAFT_LIMIT = 10, 30              # small pictures per approval: usual, and the most a client may ask for
 KEY = {"idempotency_key": ID}
 OUTPUT = {
     "type": "object", "required": ["ok"], "properties": {
@@ -58,6 +59,12 @@ TOOLS = {
                '{"preset":"daylight","views":["overview"],"quality":"preview","finishes":[{"target":"fronts","finish":"walnut"}]}. '
                "Requires desktop approval and an identical retry. Poll operation_status, then read_artifact on a "
                "-preview.jpg for a visible image or on a PNG for full resolution.", record(BINDING, {"settings": RENDER_SCHEMA}), False),
+    "look": ("See the design before proposing it. Draws one small local photo with every cabinet and item numbered, and returns "
+             "measured facts: burnt or black areas, share of the product, items through cabinets, blocked doors. Optional commands "
+             "are tried on a copy and change nothing. One desktop approval covers a limited number of drafts for this connection. "
+             "Poll operation_status, then read_artifact on the -labels.jpg. Improve at most three times, keep the better round, "
+             "then use preview.", record(BINDING, {"commands": array({"type": "object"}, 1, 16), "settings": RENDER_SCHEMA,
+                                                    "drafts": number(1, DRAFT_LIMIT)}), False),
     "cancel": ("Request cancellation of an output task started by this session.", record({"operation": ID}), False),
     "read_artifact": ("Read a revision-bound artifact in 64 KiB base64 chunks. Never accepts filesystem paths.", record(
         {"artifact": ID}, {"offset": number(0, 2**53 - 1)}), True),
@@ -207,6 +214,22 @@ class ApprovalCards:
         self.waiting.clear()
 
 
+def _keep_cuts(verified, after):
+    """Unchanged boards keep the cut shape the engine verified. A changed board with complex cuts needs a real preview."""
+    known = {row["part_id"]: row for row in verified["parts"]}
+    before = {op["operation_id"]: op for op in verified["operations"]}
+    now = {op["operation_id"]: op for op in after["operations"]}
+    for row in after["parts"]:
+        old = known.get(row["part_id"])
+        if (old and "native_mesh_mm" in old and old["finished"] == row["finished"] and old["operation_ids"] == row["operation_ids"]
+                and all(before[k] == now[k] for k in row["operation_ids"])):
+            row["native_mesh_mm"] = old["native_mesh_mm"]
+        elif row.get("outline") or any(now[k]["face"] not in ("front", "back") or now[k]["type"] in ("pocket", "mill_path", "kerf_slots")
+                                       for k in row["operation_ids"]):
+            raise ToolError("PREVIEW_FIRST", f"{row['part_id']} has cuts that change here. Use preview for this edit.")
+    return after
+
+
 class Service:
     """One authority for preview, application, readback and trusted approvals."""
     def __init__(self, host, journal, *, on_preview=None, on_authorize=None, outputs=None):
@@ -216,6 +239,8 @@ class Service:
         self.clients = {}
         self.proposals = {}
         self.action_grants = set()
+        self.drafts = {}                 # {client: small pictures it may still draw}
+        self.on_drafts = None
 
     def _live(self, native):
         name = self.host.name(native)
@@ -246,6 +271,7 @@ class Service:
 
     def revoke(self, owner):
         self.clients.pop(owner, None)
+        self.drafts.pop(owner, None)
         self.action_grants = {grant for grant in self.action_grants if grant[0] != owner}
         for pid, proposal in list(self.proposals.items()):
             if proposal.owner == owner:
@@ -307,7 +333,45 @@ class Service:
     def authorize_action(self, owner, name, args):
         """Trusted host only; consumes the grant on the next exact request."""
         self._find(owner, args, bound=True)
+        if name == "look":               # a budget for this connection, so a search does not need thirty approvals
+            self._budget(owner, min(args.get("drafts", DRAFTS), DRAFT_LIMIT))
+            return
         self.action_grants.add((owner, name, digest(args)))
+
+    def _budget(self, owner, left):
+        self.drafts[owner] = left
+        if left <= 0:
+            del self.drafts[owner]
+        if self.on_drafts:
+            self.on_drafts()
+
+    def stop_drafts(self):
+        """Trusted desktop only: take back every draft budget."""
+        self.drafts.clear()
+
+    def _look(self, owner, args, state, p, binding):
+        """One draft of the design, or of a copy with ``commands`` applied. The project is never written."""
+        compiled = self._verify(state.native, render=True)
+        if "commands" in args:
+            check(array(COMMAND_SCHEMA, 1, 16), args["commands"])
+            if any(cmd["action"] in HIGH_RISK for cmd in args["commands"]):
+                raise ToolError("ACCESS_DENIED", "Change the manufacturing scope in FormaMill itself.")
+            _, after, _ = build_candidate(p, args["commands"])
+            compiled = _keep_cuts(compiled, after)
+        recipe = render_settings(args.get("settings"), compiled)
+        recipe = render_settings({**recipe, "views": recipe["views"][:1], "quality": "preview", "facts": True,
+                                  "product_mask": False}, compiled)
+        if not self.outputs:
+            raise ToolError("WORKER_UNAVAILABLE", "Output worker is not available.")
+        if owner != LOCAL and self.drafts.get(owner, 0) <= 0:
+            if self.on_authorize:
+                self.on_authorize(owner, "look", deepcopy(args))
+            raise ToolError("APPROVAL_REQUIRED", "Ask the user to allow drafts in FormaMill, then retry.", True)
+        task = self.outputs.start("look", owner, state.native, p, binding, compiled, recipe=recipe, temporary=True)
+        if owner != LOCAL:
+            self._budget(owner, self.drafts[owner] - 1)
+            task["drafts_left"] = self.drafts.get(owner, 0)
+        return task
 
     def _authorize(self, owner, name, args):
         if owner == LOCAL:
@@ -598,8 +662,10 @@ class Service:
             if self.outputs:
                 return self.outputs.query(name, owner, args)
             raise ToolError("OPERATION_NOT_FOUND", "No matching operation belongs to this connection.")
-        bound = name in {"undo", "redo", "save", "retry_save", "render", "export_job"}
+        bound = name in {"undo", "redo", "save", "retry_save", "render", "look", "export_job"}
         state, p, binding = self._find(owner, args, bound=bound)
+        if name == "look":
+            return self._look(owner, args, state, p, binding)
         if name == "summary":
             return {**binding, "unit": "um", "label": p["label"], "classification": p["classification"],
                     "requirements": p.get("requirements"), "run_links": p.get("run_links", []),

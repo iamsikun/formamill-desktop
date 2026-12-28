@@ -12,7 +12,7 @@ from .strings import add, text
 KINDS = ("invalid", "missing", "assumed", "evidence")
 KIND_OF = {
     "DRAFT_INTERFERENCE": "invalid", "INVALID_THROUGH_DEPTH": "invalid", "BLIND_DEPTH_REACHES_OTHER_FACE": "invalid",
-    "OPERATION_OUT_OF_BOUNDS": "invalid", "OPERATION_CONFLICT": "invalid", "INVALID_OPERATION_NUMBERS": "invalid",
+    "OPERATION_OUT_OF_BOUNDS": "invalid", "OPERATION_CONFLICT": "invalid", "PROJECT_RULE_BROKEN": "invalid", "INVALID_OPERATION_NUMBERS": "invalid",
     "UNKNOWN_OR_UNSUPPORTED_FACE": "invalid", "UNSUPPORTED_OPERATION": "invalid", "OPERATION_TARGET_MISSING": "invalid",
     "EDGE_TARGET_MISSING": "invalid", "OUTLINE_TARGET_MISSING": "invalid", "EXCEEDS_AVAILABLE_STOCK_OR_KERF": "invalid", "GRAIN_DIRECTION_MIXED": "invalid",
     "EDGE_BANDING_UNDEFINED": "missing", "JOINERY_UNDEFINED": "missing", "HARDWARE_DRILLING_UNDEFINED": "missing",
@@ -53,6 +53,7 @@ LABELS = {
     "PURCHASED_ITEM_UNCONFIRMED": ("Bought-in item unconfirmed", "外购件待确认", "外購件待確認"),
     "UNSUPPORTED_OPERATION": ("Operation type not supported", "加工类型暂不支持", "加工類型暫不支援"),
     "INVALID_OPERATION_NUMBERS": ("Operation values invalid", "加工参数无效", "加工參數無效"),
+    "PROJECT_RULE_BROKEN": ("Breaks a rule of this project", "违反本工程设定的限制", "違反本工程設定的限制"),
     "OPERATION_CONFLICT": ("Operations conflict", "加工相互冲突", "加工相互衝突"),
 }
 EXPLAIN = {

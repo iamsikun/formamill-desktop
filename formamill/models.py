@@ -16,6 +16,8 @@ import json
 import math
 import re
 
+from . import staging
+
 KINDS = ("handle", "leg", "trim", "decor", "appliance")
 FITTINGS = ("handle", "leg", "trim")
 ITEM_KINDS = ("decor", "appliance")
@@ -319,6 +321,10 @@ def check_project(p):
         if "fittings" in d:
             check_fittings(p, key, d)
     check_look(p.get("look", {}))
+    try:
+        staging.check_staging(p)
+    except staging.StagingError as exc:
+        raise ModelError(str(exc)) from exc
 
 
 def check_fittings(p, key, d):
@@ -415,9 +421,9 @@ def visual(p, fittings):
               **({"finish": item["finish"]} if "finish" in item else {})}
              for key, item in sorted(p.get("decor", {}).items())]
     placed = [*fittings, *items]
-    if not placed and not p.get("look"):
+    if not placed and not p.get("look") and not p.get("staging"):
         return None
-    return {"look": p.get("look", {}), "placements": placed,
+    return {**({"staging": p["staging"]} if p.get("staging") else {}), "look": p.get("look", {}), "placements": placed,
             "models": {key: lookup(p, key) for key in sorted({row["model"] for row in placed})}}
 
 
@@ -440,6 +446,10 @@ def guide(p=None):
             "tube": "path [[x,y,z],...] with radius, for bent bars",
             "every shape": "optional at [x,y,z], rotate [x,y,z] degrees, finish, cut:true removes it from earlier shapes",
         },
+        "photo_set": "SetRoom, SetLight, SetCamera and RemoveStaging describe the room for photos, never the boards. Opening "
+                     "'at' runs from the left end of the back wall, or from the back corner of a side wall. A light hangs 'over' "
+                     "a cabinet, board or item, or sits at a position. A camera looks at an ID, or from eye to look_to. "
+                     "Use a saved camera with the render setting camera.",
         "example": {"action": "DefineModel", "id": "leaf-pull", "label": "Leaf pull", "kind": "handle", "unit": "mm",
                     "shapes": [{"shape": "tube", "path": [[-60, 0, 0], [0, -30, 0], [60, 0, 0]], "radius": 5,
                                 "finish": "brass"}]},

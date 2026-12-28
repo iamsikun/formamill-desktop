@@ -155,10 +155,22 @@ class StatusWidgets:
         self.trust.setObjectName("FMTrust")
         self.assistant = label("", None)
         self.assistant.setObjectName("FMAssistantState")
+        self.drafts = Qt.QPushButton(objectName="FMDrafts")
+        self.drafts.setProperty("link", True)
+        self.drafts.clicked.connect(self._stop_drafts)
         bar.addWidget(self.hint, 1)
-        for w in (self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant):
+        for w in (self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant, self.drafts):
             bar.addPermanentWidget(w)
-        self.widgets = [self.hint, self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant]
+        self.widgets = [self.hint, self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant, self.drafts]
+
+    def _service(self):
+        controller = self.shell.assistant
+        return controller.service if controller is not None else None
+
+    def _stop_drafts(self):
+        if service := self._service():
+            service.stop_drafts()
+        self.drafts.hide()
 
     def update(self, compiled, config, prefs):
         lang = language_code()
@@ -174,6 +186,10 @@ class StatusWidgets:
         self.trust.setText(status["trust"])
         self.trust.setToolTip(status["trust_tip"])
         self.assistant.setText(status["assistant"])
+        service = self._service()
+        left = sum(service.drafts.values()) if service is not None else 0
+        self.drafts.setText(ui_text("status.drafts", n=left))
+        self.drafts.setVisible(left > 0)
         for widget in (self.units, self.trust, self.assistant, self.measure_label):
             widget.setMinimumWidth(widget.sizeHint().width())
         # With no project open (Start), the model hint and the Measurements box have nothing to act on.

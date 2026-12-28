@@ -33,12 +33,24 @@ TEXTURES = {
     "beam": ("walnut_veneer", 1.8),
     "ash": ("oak_veneer_01", 1.83), "wenge": ("walnut_veneer", 1.8), "black-marble": ("Marble005_1K-JPG", 2.4),
 }
+VENEERS = ("oak", "walnut", "ash", "wenge")
+# Height of the surface relief in metres. Polished stone has none.
+RELIEF = {"oak": .00035, "walnut": .00035, "ash": .00035, "wenge": .00035, "beam": .0008, "planks": .0006,
+          "parquet": .0005, "linen": .0006, "charcoal-fabric": .0007, "concrete": .0005, "plaster": .0003}
+FABRICS = {"linen": .010, "charcoal-fabric": .012}      # one repeat of the weave, in metres
 BY_SKU = {"REF_OAK_18": "oak", "REF_DARK_18": "graphite", "REF_WHITE_18": "ivory",
           "REF_BLUE_18": "blue", "REF_STONE_20": "marble", "REF_GLASS_6": "glass",
           "REF_DRAWER_12": "oak", "REF_DRAWER_BOTTOM_6": "oak"}
 # The light opening of a built-in lamp, as a fraction of its height from the top.
 LAMPS = {"std.floor-lamp": .19, "std.table-lamp": .42, "std.pendant": .97}
 # Time of day: strength and tint of the key, the sky and fill, then the view outside, then whether lamps are lit.
+# What makes one preset's light different from another. Key and fill are off-camera softboxes, sky fills the shadows.
+SETS = {
+    "daylight": {"key": 8.3, "warm": (1., .965, .924), "sky": (.29, .32, .36)},
+    "loft": {"key": 8.3, "warm": (1., .965, .924), "sky": (.29, .32, .36)},
+    "studio": {"key": 8.3, "warm": (1., .965, .924), "sky": (.29, .32, .36)},
+    "boutique": {"key": 5.8, "warm": (1., .85, .70), "sky": (.105, .115, .138)},
+}
 TIMES = {
     "morning": ((.92, (1.04, .95, .84)), (.92, (1., .98, .98)), 1., False),
     "evening": ((.42, (1.14, .80, .52)), (.42, (1.02, .92, 1.02)), .15, True),

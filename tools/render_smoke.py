@@ -294,7 +294,7 @@ def main():
     dialog.grab().save(str(folder / "materials.png"))
     dialog.views["detail"].setChecked(True)
     dialog.mask.setChecked(True)
-    dialog.artwork = Path("formamill/render/assets/persimmons.png").resolve()
+    dialog.artwork = Path("formamill/render/assets/persimmons.jpg").resolve()
     dialog.final.trigger()
     task = wait(app, outputs, dialog.operation)
     dialog._poll()
@@ -321,7 +321,7 @@ def main():
     assert {p.name for p in exported.iterdir()} == {"product.png", "mask.png", "prompt.txt"}
     assert (exported / "product.png").read_bytes() == (dialog.folder / "overview.png").read_bytes()
     assert "1920 × 1080" in (exported / "prompt.txt").read_text(encoding="utf-8")
-    example = Path("formamill/render/assets/hills.png").resolve()
+    example = Path("formamill/render/assets/hills.jpg").resolve()
     with patch.object(Qt.QFileDialog, "getOpenFileName", return_value=(str(example), "")):
         dialog.import_ai.click()
     composite = dialog.findChild(Qt.QDialog, "FMRenderComposite")

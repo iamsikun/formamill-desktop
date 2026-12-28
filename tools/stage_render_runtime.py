@@ -18,8 +18,8 @@ from tempfile import TemporaryDirectory
 VERSIONS = {"mitsuba": "3.9.1", "drjit": "1.5.0", "manifold3d": "3.5.5", "pyoidn": "2.5.1.0"}
 # Include defaults created internally by Mitsuba as well as the BSDFs, cameras and integrators we request.
 PLUGINS = frozenset("""
-    aov area bitmap box constant d65 dielectric diffuse disk gaussian hdrfilm independent
-    merge null orthographic path perspective principled rawconstant rectangle srgb thindielectric uniform
+    aov area bitmap box bumpmap constant d65 dielectric diffuse directional disk envmap gaussian hdrfilm independent
+    mask merge null orthographic path perspective principled rawconstant rectangle regular sphere spot srgb thindielectric twosided uniform
 """.split())
 # OIDN handles CPU arrays only. CUDA tracing and denoising both use Mitsuba/OptiX.
 OIDN = {"OpenImageDenoise.dll", "OpenImageDenoise_core.dll", "OpenImageDenoise_device_cpu.dll",
