@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..domain import definition as default_definition
 from ..nesting import REFERENCE
 from .catalog import FAMILY, GRAIN, MATERIAL, OPERATION, board_name, name
+from . import production
 from .strings import add, text
 from .units import to_unit_value
 
@@ -261,6 +262,8 @@ def board_view(p, compiled, part_id, lang="en"):
         "operations": [{"type": name(OPERATION, ops[i]["type"], lang), "size": ops[i].get("size", []),
                         "depth": ops[i].get("depth"), "source": _op_source(ops[i])}
                        for i in row["operation_ids"] if i in ops],
+        "hole_groups": production.hole_groups([ops[i] for i in row["operation_ids"] if i in ops], lang),
+        "hole_marks": production.hole_marks([ops[i] for i in row["operation_ids"] if i in ops]),
         "material": name(MATERIAL, row["material"], lang), "linked": linked_with(p, row["module_id"]),
     }
 

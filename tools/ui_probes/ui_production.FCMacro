@@ -1,0 +1,198 @@
+"""Take a synthetic cabinet from no holes to a drilled, nested reference package with the window's own controls, then
+undo it, and let an MCP client propose a preset that a person approves. Writes screenshots and production.json.
+
+    uv run --frozen python -m tools.ui_probe tools/ui_probes/ui_production.FCMacro audit/evidence/ui/production --engine <FreeCAD.app>
+"""
+import json
+import os
+from pathlib import Path
+import runpy
+import time
+import traceback
+from zipfile import ZipFile
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide6 import QtCore, QtWidgets as Qt
+
+out = Path(os.environ["FORMAMILL_UI_PROBE_OUT"])
+root = Path(os.environ["FORMAMILL_ROOT"])
+screens = runpy.run_path(str(root / "tools" / "ui_probes" / "screens.py"))
+W = Gui.getMainWindow()
+facts = {"errors": []}
+
+
+def settle(seconds=0.4):
+    end = time.time() + seconds
+    while time.time() < end:
+        Qt.QApplication.instance().processEvents()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        time.sleep(0.02)
+
+
+def shoot(name):
+    from formamill.ui.views.capture import screenshot
+    settle()
+    Gui.updateGui()
+    screenshot(W).save(str(out / f"{name}.png"))
+
+
+def find(parent, name, cls=Qt.QWidget):
+    return next(w for w in screens["live"](parent, cls) if w.objectName() == name)
+
+
+def pick(parent, name, key):
+    combo = find(parent, name, Qt.QComboBox)
+    combo.setCurrentIndex(combo.findData(key))
+    combo.activated.emit(combo.currentIndex())
+    settle()
+
+
+def cylinders(doc, part):
+    board = next(o for o in doc.Objects if "PartID" in o.PropertiesList and o.PartID == part)
+    return sum(type(f.Surface).__name__ == "Cylinder" for f in board.Shape.Faces)
+
+
+def export(shell):
+    task = shell.make.outputs.tasks[shell.make.start("export_job")["operation"]]
+    screens["wait_for"](lambda: task["state"] not in ("running", "canceling"), 60)
+    with ZipFile(Path(task["destination"]) / "reference-job.zip") as zf:
+        read = lambda name: json.loads(zf.read(name))
+        manifest, names = read("manifest.json"), zf.namelist()
+        router = read("router-nesting.json") if "router-nesting.json" in names else None
+        return {"state": task["state"], "holes": len(read("operations.json")["operations"]),
+                "invalid": sum(bool(o["validation_errors"]) for o in read("operations.json")["operations"]),
+                "diagrams": "cutting-diagrams.pdf" in names,
+                "router": router and {"sheets": len(router["sheets"]), "yield": router["utilization"],
+                                      "unplaced": len(router["unplaced"]), "checked": router["independent_verification"]},
+                "machine_ready": manifest["machine_ready"], "production_eligible": manifest["production_eligible"]}
+
+
+def run():
+    from formamill.domain import add, definition, project
+    from formamill.freecad_host import new_document, verify_geometry
+    from formamill.shell import current
+    from formamill.desktop_locale import set_language
+    shell = current()
+    set_language("English")
+    shell.actions.locale.refresh()
+    W.resize(1440, 900)
+    p = project("SYN_PRODUCTION", "SYN production")
+    add(p, "base", definition("base", 800, 560, 720, doors=2, toe=100_000, back=6_000, shelves=(350,)))
+    p["manufacturing_scope"] = ["base"]
+    doc = new_document(p)
+    Gui.activeDocument().activeView().viewAxonometric()
+    Gui.SendMsgToActiveView("ViewFit")
+    shell.context.schedule()
+    settle(1)
+    start = shell.context.revision()
+    ready = lambda: screens["wait_for"](lambda: shell.make.layout() is not None, 60)
+    shell.set_stage("make")
+    ready()
+    facts["before"] = {**export(shell), "side_cylinders": cylinders(doc, "base/side-L")}
+    shell.make.page.tabs.buttons["router"].click()
+    shoot("1-make-off")
+
+    pick(shell.make.left, "FMDrilling", "cam_dowel")
+    find(shell.make.left, "FMRouter", Qt.QCheckBox).click()
+    settle()
+    ready()
+    shell.refresh()
+    shell.make.page.tabs.buttons["router"].click()
+    facts["router_text"] = shell.make.page.router.result.text()
+    facts["note"] = find(shell.make.left, "FMDrillingNote").text()
+    shoot("2-make-router")
+    verify_geometry(doc)
+    facts["after"] = {**export(shell), "side_cylinders": cylinders(doc, "base/side-L")}
+
+    shell.set_stage("design")
+    Gui.Selection.clearSelection()
+    settle()
+    shell.inspector.refresh(force=True)
+    find(shell.inspector, "FMExpand_drilling").click()
+    settle()
+    facts["error_free"] = shell.inspector.error is None
+    shell.inspector.ensureWidgetVisible(find(shell.inspector, "FMDrilling"), 0, 0)
+    shell.inspector.verticalScrollBar().setValue(find(shell.inspector, "FMDrilling").mapTo(shell.inspector.body, QtCore.QPoint(0, 0)).y() - 40)
+    shoot("3-inspector-settings")
+    find(shell.inspector, "FMHingePlate").buttons["inline"].click()
+    settle()
+    facts["inline"] = shell.context.project()["joinery"]
+    screens["type_into"](screens["live"](shell.inspector, Qt.QWidget) and find(shell.inspector, "FMProd_cam_setback"), "24")
+    settle()
+    facts["typed"] = shell.context.project()["joinery"]
+    shell.history("undo")
+    settle()
+    shell.history("undo")
+    settle()
+    shell.context.enter("base")
+    shell.context.select([], boards=["base/side-L"])
+    settle()
+    shell.inspector.refresh(force=True)
+    shell.inspector.verticalScrollBar().setValue(shell.inspector.verticalScrollBar().maximum())
+    shoot("4-board-holes")
+    for code, name in (("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)")):
+        set_language(name)
+        shell.actions.locale.refresh()
+        settle()
+        shell.inspector.refresh(force=True)
+        shell.inspector.verticalScrollBar().setValue(shell.inspector.verticalScrollBar().maximum())
+        shoot(f"5-board-{code}")
+        shell.set_stage("make")
+        ready()
+        shell.refresh()
+        shell.make.page.tabs.buttons["router"].click()
+        shoot(f"6-make-{code}")
+        shell.context.leave()
+        Gui.Selection.clearSelection()
+        shell.set_stage("design")
+        settle()
+        shell.inspector.refresh(force=True)
+        shell.inspector.verticalScrollBar().setValue(find(shell.inspector, "FMDrilling").mapTo(shell.inspector.body, QtCore.QPoint(0, 0)).y() - 40)
+        shoot(f"7-inspector-{code}")
+        shell.context.enter("base")
+        shell.context.select([], boards=["base/side-L"])
+    set_language("English")
+    shell.actions.locale.refresh()
+    shell.history("undo")
+    settle()
+    shell.history("undo")
+    settle()
+    facts["undo_restores"] = shell.context.revision() == start and cylinders(doc, "base/side-L") == facts["before"]["side_cylinders"]
+
+    service = shell.actions.assistant_dock.service
+    binding = service.bind(service.host.active())
+    service.grant("probe-client", binding["document"])
+    refused = service.invoke("preview", {**binding, "commands": [{"action": "SetRouterProfile", "unit": "mm", "sizes": {"spacing": 9}}]},
+                             "probe-client")
+    preview = service.invoke("preview", {**binding, "commands": [{"action": "SetJoineryPreset", "preset": "dowel"}]}, "probe-client")["data"]
+    settle()
+    shoot("8-client-proposal")
+    ask = {"document": binding["document"], "include": ["drilling", "nesting"]}
+    proposed = service.invoke("bill", {**ask, "proposal": preview["proposal"]}, "probe-client")["data"]
+    commit = {"proposal": preview["proposal"], "idempotency_key": "probe"}
+    waiting = service.invoke("commit", commit, "probe-client")
+    service.approve(preview["proposal"])
+    applied = service.invoke("commit", commit, "probe-client")
+    settle()
+    bill = service.invoke("bill", ask, "probe-client")["data"]
+    facts["client"] = {"router_refused": not refused["ok"], "needs_approval": waiting["error"]["code"], "applied": applied["ok"],
+                       "drilling": bill["drilling"]["counts"], "saw_yield": bill["nesting"]["saw"]["yield"],
+                       "router_yield": bill["nesting"]["router"]["yield"], "router_enabled": bill["nesting"]["router"]["enabled"],
+                       "parts_placed": sum(len(s["parts"]) for s in bill["nesting"]["router"]["layout"]),
+                       "proposal_read_matches": proposed["nesting"] == bill["nesting"] and proposed["drilling"] == bill["drilling"]}
+
+
+def main():
+    try:
+        run()
+    except Exception:
+        facts["errors"].append(traceback.format_exc())
+    (out / "production.json").write_text(json.dumps(facts, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+    W.close()
+    QtCore.QTimer.singleShot(300, Qt.QApplication.quit)
+
+
+QtCore.QTimer.singleShot(3000, main)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from ..nesting import make_parts, plan
+from ..production import router_layout
 from ..quotation import estimate
 from .catalog import MATERIAL, board_name, name
 from .issues import label as issue_label
@@ -128,11 +129,18 @@ def status_of(row, unplaced):
 
 
 def layout_for(project, compiled):
-    """The reference nesting of a revision (slow on large projects; the Make view computes it off the UI thread)."""
+    """The reference nesting of a revision (slow on large projects; the Make view computes it off the UI thread).
+    ``router`` holds the verified router layout when the project has one."""
     try:
-        return plan(compiled, project.get("stock_profile"))
+        layout = plan(compiled, project.get("stock_profile"))
     except ValueError:
-        return {"sheets": [], "unplaced": [{"part_id": r["part_id"]} for r in make_parts(compiled)]}
+        layout = {"sheets": [], "unplaced": [{"part_id": r["part_id"]} for r in make_parts(compiled)]}
+    if "router_profile" in project:
+        try:
+            layout["router"] = router_layout(project, compiled)
+        except ValueError as exc:
+            layout["router"] = {"error": str(exc)}
+    return layout
 
 
 def cut_list(project, compiled, lang="en", units="mm", *, layout=None, compute=True):

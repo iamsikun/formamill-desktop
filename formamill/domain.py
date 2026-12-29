@@ -890,6 +890,7 @@ def compile_project(p):
         "scope": scope, "parts": parts,
         "operations": operations, "purchasing": purchasing, "issues": issues,
         **({"stock_profile": p["stock_profile"]} if "stock_profile" in p else {}),
+        **({"router_profile": p["router_profile"]} if "router_profile" in p else {}),
         **({"joinery": joinery_rules, "joints": joints} if joinery_rules is not None else {}),
     })
     compiled = {"schema_version": 1, "unit": "um", "project_id": p["id"], "revision": digest(p),

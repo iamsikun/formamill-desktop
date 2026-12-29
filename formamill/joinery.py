@@ -12,7 +12,13 @@ The generator works on compiled boards in world space, as the old split-order so
 
   Each choice is named in the joint record.
 - **Hinges.** Cups go on the inside face of each door (or its hinge-side stile), with mounting-plate holes in the
-  adjacent side panel.
+  adjacent side panel. ``hinge_plate`` names the plate, because its two holes run in different directions:
+  - ``cross`` (cruciform, 37/32): one above the other, both at the setback, half the spacing above and below the
+    hinge centre;
+  - ``inline`` (linear, 21/32): one behind the other at the hinge centre, the first at the setback.
+
+  Source: hole patterns of the Salice plates in the Häfele catalogue, pages FC 9.39 (cross, 37 and 32) and 9.42
+  (inline, 21 then 32). Hettich's Sensys height-adjustment drawings show the same two screw directions.
 - **Slides.** Screw holes go in the side panels and in the drawer-box sides.
 - **Shelf pins.** Four pin holes go under every shelf.
 
@@ -46,6 +52,7 @@ REFERENCE = {
         "screw_clearance_diameter": 4_500, "screw_pilot_diameter": 3_000, "screw_pilot_depth": 25_000,
         "hinge_cup_diameter": 35_000, "hinge_cup_depth": 12_500, "hinge_cup_edge_distance": 22_500,
         "hinge_end_distance": 100_000,
+        "hinge_plate": "cross",            # mounting plate: cross | inline
         "hinge_plate_diameter": 5_000, "hinge_plate_depth": 12_000, "hinge_plate_setback": 37_000,
         "hinge_plate_spacing": 32_000,
         "slide_screw_diameter": 3_000, "slide_screw_depth": 10_000, "slide_box_screw_depth": 8_000,
@@ -55,6 +62,9 @@ REFERENCE = {
     },
 }
 CONNECTORS = {"cam_dowel", "dowel", "screw"}
+HINGE_PLATES = {"cross": 37_000, "inline": 21_000}     # plate -> the usual distance of its first hole from the front
+# Named choices an approved proposal may refer to. Each changes the connector only and keeps the shop's own sizes.
+PRESETS = {name: {"rules": "REF_CONNECT_1", "connector": name} for name in ("cam_dowel", "dowel", "screw")}
 MOVING = re.compile(r"^(door-\d+(-(left|right|top|bottom))?|drawer-\d+-front)$")
 
 
@@ -77,6 +87,9 @@ def effective(p):
         if key == "connector":
             if value not in CONNECTORS:
                 raise JoineryError("Connector must be cam_dowel, dowel or screw.")
+        elif key == "hinge_plate":
+            if value not in HINGE_PLATES:
+                raise JoineryError("Hinge plate must be cross or inline.")
         elif key == "slide_positions":
             if not isinstance(value, list) or not value or any(type(v) is not int or v <= 0 for v in value):
                 raise JoineryError("Slide positions are positive micrometre values.")
@@ -87,6 +100,16 @@ def effective(p):
         rules[key] = value
     rules["id"] = spec["rules"]
     return rules
+
+
+def with_values(spec, values, rules="REF_CONNECT_1"):
+    """The project's joinery entry with some rules changed. A value equal to the reference is not stored, so setting
+    a rule back gives the same revision as never having changed it."""
+    spec = deepcopy(spec) if spec else {"rules": rules}
+    reference = REFERENCE[spec["rules"]]
+    overrides = {**spec.pop("overrides", {}), **values}
+    overrides = {k: v for k, v in overrides.items() if k not in reference or v != reference[k]}
+    return {**spec, **({"overrides": overrides} if overrides else {})}
 
 
 # ---------------------------------------------------------------------------------------------- frames
@@ -280,9 +303,13 @@ def _hinges(rows, rules, hinge_count, ops, issues):
         else:
             for h in heights:
                 z = _world_of(target, (cx, h, 0))[2]
-                for offset in (0, rules["hinge_plate_spacing"]):
-                    _side_hole(ops, side, "hinge-plate", z, rules["hinge_plate_setback"] + offset,
-                               rules["hinge_plate_diameter"], rules["hinge_plate_depth"])
+                setback, spacing = rules["hinge_plate_setback"], rules["hinge_plate_spacing"]
+                half = spacing // 2
+                holes = ([(z - half, setback), (z + spacing - half, setback)] if rules["hinge_plate"] == "cross"
+                         else [(z, setback), (z, setback + spacing)])
+                for height, back in holes:
+                    _side_hole(ops, side, "hinge-plate", height, back, rules["hinge_plate_diameter"],
+                               rules["hinge_plate_depth"])
         index += 1
 
 

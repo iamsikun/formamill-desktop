@@ -33,9 +33,9 @@ add({
                           "請求已固定在修訂 {rev} 和 {selection}；現在更改選取不會改變目標。"),
     "prop.nothing_selected": ("no selection", "未选择对象", "未選取物件"),
     "prop.envelope": ("Envelope preview", "外形预览", "外形預覽"),
-    "prop.effect.boards": ("{changed} boards resized, {added} added, {removed} removed",
-                           "{changed} 块板件改尺寸，新增 {added}，删除 {removed}",
-                           "{changed} 塊板件改尺寸，新增 {added}，刪除 {removed}"),
+    "prop.effect.boards": ("{changed} boards changed, {added} added, {removed} removed",
+                           "{changed} 块板件有改动，新增 {added}，删除 {removed}",
+                           "{changed} 塊板件有改動，新增 {added}，刪除 {removed}"),
     "prop.effect.sheets": ("sheets {before} → {after}", "原板 {before} → {after}", "原板 {before} → {after}"),
     "prop.effect.quote": ("quote {currency} {before} → {after}", "报价 {currency} {before} → {after}", "報價 {currency} {before} → {after}"),
     "prop.effect.issues": ("{added} new issues, {resolved} resolved", "新增问题 {added}，解决 {resolved}", "新增問題 {added}，解決 {resolved}"),
@@ -221,11 +221,15 @@ add({f"field.{k}": v for k, v in FIELD_NAMES.items()})
 def summarize(proposal, lang="en"):
     """A one-line summary from the field diff: ``center width 1000 → 1100``."""
     from .units import format_length
+    from .production import KEYS, summary_parts as production_parts
     from .visuals import summary_parts
     fields = proposal["change"]["fields"]
     parts, visual = summary_parts(fields, lang)
+    made, production = production_parts(fields, lang)
+    parts, visual = parts + made, visual + production
     parts, extra = parts[:4], max(0, len(parts) - 4)
     rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models", "staging", "limits") and "fittings" not in row["field"]]
+    rest = [row for row in rest if row["field"][0] not in KEYS]
     shown = 0
     for row in rest[:4]:
         path = row["field"]

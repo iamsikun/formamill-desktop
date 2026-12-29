@@ -11,7 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets as Qt
 from ...desktop_locale import language_code, ui_text
 from ...nesting import REFERENCE
 from .. import make as model
-from . import theme
+from . import production_view, theme
 from .widgets import show_all, LengthField, Section, Segmented, button, chip, clear, label
 
 ROLE = QtCore.Qt.UserRole
@@ -45,9 +45,15 @@ class SheetView(Qt.QWidget):
         p.setPen(QtGui.QPen(theme.color("line2"), 1))
         p.drawRect(sheet)
         p.setFont(theme.ui_font(9))
+
+        def place(x, y, w, h):
+            return QtCore.QRectF(origin.x() + x * scale, origin.y() + (h_um - y - h) * scale, w * scale, h * scale)
+        p.setPen(QtGui.QPen(theme.color("text3"), 1, QtCore.Qt.DashLine))
+        for rect in self.drawing.get("offcuts", []):
+            p.drawRect(place(*rect))
         for part in self.drawing["parts"]:
             x, y, w, h = part["rect"]
-            rect = QtCore.QRectF(origin.x() + x * scale, origin.y() + (h_um - y - h) * scale, w * scale, h * scale)
+            rect = place(x, y, w, h)
             found = part["part_id"] == self.highlight
             p.fillRect(rect, theme.color("sel_tint" if found else "field"))
             p.setPen(QtGui.QPen(theme.color("sel" if found else "line2"), 2 if found else 1))
@@ -325,6 +331,8 @@ class MakeLeft(Qt.QScrollArea):
         self.layout_.addWidget(stock)
         if data is None:
             data = self.c.cut_list()
+        for part in production_view.make_sections(self.c, p, compiled, None if data["pending"] else data["layout"]):
+            self.layout_.addWidget(part)
         materials = Section(ui_text("make.materials"))
         if data["pending"]:
             materials.body.addWidget(label(ui_text("cut.calculating"), "hint"))
@@ -344,7 +352,7 @@ class MakePage(Qt.QWidget):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
         top = Qt.QHBoxLayout()
-        self.tabs = Segmented([("cut", ""), ("sheets", "")], "cut")
+        self.tabs = Segmented([("cut", ""), ("sheets", ""), ("router", "")], "cut")
         self.tabs.setObjectName("FMMakeTabs")
         self.tabs.changed.connect(self._tab)
         top.addWidget(self.tabs)
@@ -365,6 +373,8 @@ class MakePage(Qt.QWidget):
         self.sheets_grid = Qt.QGridLayout(self.sheets_body)
         self.sheets.setWidget(self.sheets_body)
         self.stack.addWidget(self.sheets)
+        self.router = production_view.RouterPage()
+        self.stack.addWidget(self.router)
         layout.addWidget(self.stack, 1)
         self.find_hint = label("", "hint")
         layout.addWidget(self.find_hint)
@@ -373,9 +383,15 @@ class MakePage(Qt.QWidget):
         self.layout_data = None
 
     def _tab(self, key):
-        self.stack.setCurrentIndex(0 if key == "cut" else 1)
+        self.stack.setCurrentIndex(("cut", "sheets", "router").index(key))
         if key == "sheets":
             self._build_sheets()
+        elif key == "router":
+            self._build_router()
+
+    def _build_router(self):
+        p = self.c.shell.context.project()
+        self.router.show_layout(self.layout_data, p is not None and "router_profile" in p, self.c.found)
 
     def refresh(self, data=None):
         shell = self.c.shell
@@ -384,7 +400,7 @@ class MakePage(Qt.QWidget):
             return
         lang = language_code()
         for key in self.tabs.buttons:
-            self.tabs.set_text(key, ui_text(f"make.tab.{key}"))
+            self.tabs.set_text(key, ui_text("prod.router.tab" if key == "router" else f"make.tab.{key}"))
         if data is None:
             data = self.c.cut_list()
         self.summary.setText(data["title"])
@@ -429,6 +445,8 @@ class MakePage(Qt.QWidget):
         self.layout_data = data["layout"]
         if self.stack.currentIndex() == 1:
             self._build_sheets()
+        elif self.stack.currentIndex() == 2:
+            self._build_router()
         self.find_hint.setText(ui_text("make.find"))
 
     def _build_sheets(self):
@@ -453,7 +471,7 @@ class MakePage(Qt.QWidget):
 
     def show_sheet_of(self, part_id):
         self._build_sheets()
-        for view in self.views:
+        for view in [*self.views, *self.router.views]:
             view.highlight = part_id
             view.update()
 

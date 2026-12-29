@@ -4,7 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 import re
 
-from . import models, staging
+from . import models, production, staging
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
 from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um
 
@@ -123,6 +123,8 @@ COMMANDS = {
     "SetRequirements": ({"fields": REQUIREMENTS}, {}),
     "SetRule": ({"id": ID, "rule": choices(*staging.RULES, "none")}, {**MEASURE, "target": ID, "amount": number(1, 10**8, "number")}),
     "SetManufacturingScope": ({"targets": array(ID)}, {}),
+    # The named presets only. Their sizes, the machine and the construction rules are DESKTOP_COMMANDS.
+    "SetJoineryPreset": ({"preset": choices(*production.PRESETS)}, {}),
     **VISUAL_COMMANDS,
 }
 COMMAND_SCHEMA = {"anyOf": [record({"action": choices(action), **required}, optional)
@@ -136,13 +138,25 @@ DESKTOP_COMMANDS = {
         "type": "object", "additionalProperties": RATE}}}, {}),
     # A model read from a local file. Agents cannot open files, so only the FormaMill window can send one.
     "ImportModel": ({"id": ID, "model": {"type": "object"}}, {}),
+    # Shop rules and the router. ``sizes`` holds lengths in ``unit``; what is not named keeps its value.
+    "SetJoineryRules": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.JOINERY_SIZES, VALUE)),
+        "slide_positions": array(VALUE, 1, 24), "hinge_plate": choices(*production.HINGE_PLATES),
+        "reset": BOOL, "remove": BOOL}),
+    "SetConstructionRules": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.RULE_SIZES, VALUE)),
+        "hinges": array(record({"count": number(1, 12)}, {"up_to": VALUE}), 1, 12), "reset": BOOL}),
+    "SetRouterProfile": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.ROUTER_SIZES, VALUE)),
+        "grain_axis": choices("x", "y", "none"), "remove": BOOL}),
 }
 DESKTOP_ONLY = frozenset(DESKTOP_COMMANDS)
 DESKTOP_SCHEMA = {"anyOf": [*COMMAND_SCHEMA["anyOf"], *(record({"action": choices(action), **required}, optional)
                                                           for action, (required, optional) in DESKTOP_COMMANDS.items())]}
 # Keys whose numbers are lengths. Each needs an explicit unit on the same command.
 LENGTH_KEYS = ("value", "width", "depth", "height", "position", "operations", "trim", "kerf",
-               "shapes", "offset", "openings", "drop", "length", "eye", "look_to", "distance")
+               "shapes", "offset", "openings", "drop", "length", "eye", "look_to", "distance",
+               "sizes", "slide_positions", "hinges")
 # Changes that alter what is released for manufacture. Never inferred by a model or
 # accepted from an external client; a local request must name the scope explicitly.
 HIGH_RISK = frozenset({"SetManufacturingScope"})
@@ -548,6 +562,9 @@ def _apply(p, cmd, facts):
         profile.update({key: integer(um(cmd[key], unit), key, 1) for key in ("width", "height", "trim", "kerf")})
         p["stock_profile"] = profile
         plan(compile_project(p), profile)        # rejects a profile the layout cannot use
+        return
+    if action in production.ACTIONS:
+        production.apply(p, cmd)
         return
     if action == "SetQuoteRates":
         from .quotation import estimate
