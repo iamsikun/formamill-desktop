@@ -123,7 +123,7 @@ Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 
 
 <a id="llm"></a>
 
-## 可选 · 连接 Claude Code、Codex 等 AI 客户端
+## 可选 · 通过 MCP 连接您的智能体
 
 FormaMill 本身不含 AI 模型，也不需要 API 密钥。您已在使用的智能体通过 MCP 连接，读取打开的工程并提出修改，每项修改由您在 FormaMill 中批准。让 ChatGPT 教你点哪里，发本页链接就够了。
 

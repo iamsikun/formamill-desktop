@@ -1,6 +1,6 @@
 """The bilingual operator surface for connected AI clients: pairing, review and trusted confirmations.
 
-FormaMill holds no model, key or chat. Claude Code, Codex and other MCP clients bring their own."""
+FormaMill holds no model, key or chat. The MCP clients people connect bring their own."""
 from base64 import b64encode
 import json
 from pathlib import Path

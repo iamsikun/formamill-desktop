@@ -122,7 +122,7 @@ In ordinary chat, guide clicks. Skip code, shell commands, models and pairing un
 
 <a id="llm"></a>
 
-## Optional · Connect Claude Code, Codex or another AI client
+## Optional · Connect your agent via MCP
 
 FormaMill has no AI model of its own and needs no API key. An agent you already use connects through MCP, reads the open project and proposes changes. You approve each change in FormaMill. A ChatGPT walkthrough only needs this link.
 

@@ -100,8 +100,8 @@ class ShareWindow(JobWindow):
         self.around = self._check(rows, tr("Look around the room", "可环视房间", "可環視房間"), False)
         own = bool((self.compiled.get("visual") or {}).get("staging", {}).get("room"))
         self.around.setEnabled(own)
-        self.around.setToolTip("" if own else tr("Add a room to this design first. An AI client can do it.",
-                                                 "请先为工程添加房间，可请助手完成。", "請先為工程加入房間，可請助手完成。"))
+        self.around.setToolTip("" if own else tr("Add a room to this design first. Your agent can do it via MCP.",
+                                                 "请先为工程添加房间，可请智能体通过 MCP 完成。", "請先為工程加入房間，可請智慧體透過 MCP 完成。"))
         form.addWidget(section(tr("Also show", "同时显示", "同時顯示")))
         self.apart = self._check(form, tr("Take the furniture apart", "可拆开家具查看", "可拆開家具檢視"), False)
         self.measure = self._check(form, tr("Visitors can measure sizes", "访客可测量尺寸", "訪客可測量尺寸"), False)
