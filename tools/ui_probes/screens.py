@@ -1126,8 +1126,8 @@ def _on_top(ctx):
     """Is the review card really what a person sees and clicks there?"""
     card = ctx.shell.review
     inside = card.parentWidget().rect().contains(card.geometry())
-    found = [Qt.QApplication.widgetAt(card.mapToGlobal(b.geometry().center())) for b in card.findChildren(Qt.QPushButton)
-             if b.isVisible()]
+    top = card.window()                                  # asked of the window: a small desktop may end before it does
+    found = [top.childAt(b.mapTo(top, b.rect().center())) for b in card.findChildren(Qt.QPushButton) if b.isVisible()]
     return {"visible": card.isVisible(), "inside": inside,
             "on_top": bool(found) and all(w is not None and card.isAncestorOf(w) for w in found)}
 
