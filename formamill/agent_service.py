@@ -44,7 +44,11 @@ TOOLS = {
     "resolve": ("Resolve a name, selection or left/right/nearby cabinet and highlight candidates. Left is negative world X on the same row.", record(
         {**DOC, "description": TEXT}, {"anchor": ID}), False),
     "review": ("Verify native geometry and list engineering review issues.", record(DOC), True),
-    "bill": ("Read the verified reference board inventory and purchasing lines.", record(DOC), True),
+    "bill": ("Read the verified reference board inventory and purchasing lines. Add include: drilling for every hole, the "
+             "rules used and the joints; nesting for the saw and router layouts with yield per sheet and material, the "
+             "position of every part, and the offcuts. Pass your own proposal ID from preview to read the same for the "
+             "proposed design before asking for approval, for example to compare yields.", record(DOC, {
+                 "include": array(choices("drilling", "nesting"), 0, 2), "proposal": ID}), True),
     "quote": ("Estimate a draft PHP quotation with the project's current rate table.", record(DOC), True),
     "preview": ('Preview a typed batch, up to a whole room at once, against a binding from summary. Example command: {"action":"AdjustDimension","target":"cabinet-id","field":"width","value":5,"unit":"cm"}. Use command_schema for exact fields. Changes require approval in FormaMill.', record(
         {**BINDING, "commands": array(COMMAND_SCHEMA, 1, MAX_COMMANDS)}), False),
@@ -715,7 +719,17 @@ class Service:
         if name == "review":
             return {**binding, "issues": compiled["issues"], "production_eligible": False}
         if name == "bill":
-            return {**binding, "parts": compiled["parts"], "purchasing": compiled["purchasing"]}
+            from . import production
+            proposed = {}
+            if "proposal" in args:
+                item = self.proposals.get(args["proposal"])
+                if (item is None or item.owner != owner or monotonic() >= item.expires
+                        or item.binding["document"] != binding["document"]):
+                    raise ToolError("PROPOSAL_NOT_FOUND", "No current preview has this ID.", True)
+                p, compiled = item.candidate, compile_project(item.candidate)
+                binding, proposed = item.binding, {"proposal": args["proposal"], "after_revision": compiled["revision"]}
+            more = {key: getattr(production, key)(p, compiled) for key in args.get("include", [])}
+            return {**binding, "parts": compiled["parts"], "purchasing": compiled["purchasing"], **proposed, **more}
         if name == "quote":
             from .quotation import estimate
             return {**binding, "quotation": estimate(compiled, p.get("quote_rates"))}

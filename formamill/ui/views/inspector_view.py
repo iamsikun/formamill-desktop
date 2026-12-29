@@ -10,7 +10,7 @@ from ...desktop_locale import language_code, ui_text
 from ...freecad_host import COLORS as MATERIAL_COLORS
 from .. import inspector as model, visuals
 from ..units import format_length
-from . import theme
+from . import production_view, theme
 from .diagrams import EdgeDiagram, RunStrip, ShelfDiagram
 from .widgets import show_all, LengthField, Section, Segmented, button, chip, clear, label, set_prop
 
@@ -283,6 +283,7 @@ class InspectorView(Qt.QScrollArea):
         rates = label(view["rates"], None, "warn" if unpriced else "ok")
         shop.row(ui_text("ins.rates"), rates)
         self.layout_.addWidget(shop)
+        production_view.project_sections(self, p, compiled)
         self._scope_section(p, compiled)
 
     def _choice(self, options, current, on_change, name):
@@ -725,12 +726,13 @@ class InspectorView(Qt.QScrollArea):
         ops = Section(ui_text("ins.ops"), ui_text("ins.ops.sum", n=len(v["operations"])))
         if not v["operations"]:
             ops.body.addWidget(label(ui_text("ins.ops.none"), "hint"))
-        for op in v["operations"]:
+        if v["hole_marks"]:
+            ops.body.addWidget(production_view.BoardHoles(*v["finished"][:2], v["hole_marks"]))
+            ops.body.addWidget(label(ui_text("prod.holes.legend"), "hint", wrap=True))
+        for group in v["hole_groups"]:
             line = Qt.QHBoxLayout()
-            size_text = " × ".join(format_length(x) for x in op["size"])
-            line.addWidget(label(f"{op['type']} · {size_text}" + (f" × {format_length(op['depth'])}" if op["depth"] else "")))
-            line.addStretch(1)
-            line.addWidget(chip(ui_text(f"src.{op['source']}")))
+            line.addWidget(label(group["text"], wrap=True), 1)
+            line.addWidget(chip(ui_text("src.rule" if group["generated"] else "src.manual")))
             ops.body.addLayout(line)
         self.layout_.addWidget(ops)
         parent = button(ui_text("ins.parent"), link=True, callback=lambda: (

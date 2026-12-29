@@ -259,3 +259,29 @@ def test_a_new_cabinet_is_not_blocked_by_what_is_still_undecided():
         {"action": "Insert", "id": n, "family": "base", "width": 600, "depth": 560, "height": 720, "unit": "mm",
          "position": [x, 0, 0]} for n, x in (("A", 0), ("B", 300))])
     assert "DRAFT_INTERFERENCE" in {r["code"] for r in clash["issues"]["added"] if r["severity"] == "error"}
+
+
+def test_drilling_follows_the_hinge_plate_rule_on_corners():
+    from formamill.domain import compile_project
+
+    def insert(corner, width, depth):
+        return {"action": "Insert", "id": "C", "family": "corner", "width": width, "depth": depth, "height": 720,
+                "doors": 2 if corner == "L" else 1, "corner": corner, "corner_size": 560, "unit": "mm"}
+    for corner, width, depth in (("L", 900, 900), ("blind", 1000, 560)):
+        for mirrored in (False, True):
+            p, _, _ = build_candidate(project("job-x"), [insert(corner, width, depth),
+                                                         {"action": "Mirror", "target": "C", "mirrored": mirrored},
+                                                         {"action": "SetJoineryPreset", "preset": "cam_dowel"}])
+            for plate, setback in (("cross", 37_000), ("inline", 21_000)):
+                p["joinery"]["overrides"] = {"hinge_plate": plate, "hinge_plate_setback": setback}
+                compiled = compile_project(p)
+                rows = [op for op in compiled["operations"] if op["generated"] == "hinge-plate"]
+                assert {op["part_id"] for op in rows} == {"C/side-R"} and len(rows) == 4
+                fronts, heights = {op["at"][1] for op in rows}, sorted({op["at"][0] for op in rows})
+                assert fronts == ({37_000} if plate == "cross" else {21_000, 53_000})
+                assert len(heights) == (4 if plate == "cross" else 2)
+                if plate == "cross":
+                    assert heights[1] - heights[0] == heights[3] - heights[2] == 32_000
+                assert not [op for op in compiled["operations"] if op.get("validation_errors")]
+                missing = [i["subject"] for i in compiled["issues"] if i["code"] == "HARDWARE_DRILLING_UNDEFINED"]
+                assert missing == (["C/folding-hinges"] if corner == "L" else [])
