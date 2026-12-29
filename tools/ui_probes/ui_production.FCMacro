@@ -70,7 +70,7 @@ def export(shell):
 
 def run():
     from formamill.domain import add, definition, project
-    from formamill.freecad_host import new_document, verify_geometry
+    from formamill.freecad_host import new_document, render_input, verify_geometry
     from formamill.shell import current
     from formamill.desktop_locale import set_language
     shell = current()
@@ -102,6 +102,10 @@ def run():
     facts["router_text"] = shell.make.page.router.result.text()
     facts["note"] = find(shell.make.left, "FMDrillingNote").text()
     shoot("2-make-router")
+    verify_geometry(doc)
+    photo = render_input(doc)                    # a photo of drilled boards must leave the live boards as they were
+    facts["photo_meshes"] = sum("native_mesh_mm" in row for row in photo["parts"])
+    assert facts["photo_meshes"], "no drilled board was meshed"
     verify_geometry(doc)
     facts["after"] = {**export(shell), "side_cylinders": cylinders(doc, "base/side-L")}
 

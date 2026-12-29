@@ -109,6 +109,12 @@ def state(record, status=None):
     return s if s in STATES else "ready"
 
 
+def on_page(record):
+    """Does this record belong over the Projects, Quote and Make pages too? A client's open request does, because the
+    client waits for the answer. A receipt or a one-click fix stays with the model it is about."""
+    return record is not None and record.source == "client" and record.receipt is None
+
+
 def card(record, status=None, consequences=None, lang="en"):
     """Everything the review card shows for a record."""
     st = state(record, status)

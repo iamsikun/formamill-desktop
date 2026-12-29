@@ -369,6 +369,7 @@ class ReviewCard(Qt.QFrame):
         self.layout_.setSpacing(8)
         controller.changed.connect(self.refresh)
         shell.refresh_hooks.append(self.refresh)
+        shell.viewport.container().installEventFilter(self)
         shell.review = self
         self.hide()
 
@@ -376,7 +377,9 @@ class ReviewCard(Qt.QFrame):
         viewer = getattr(self.shell.viewport, "viewer", None)
         rec = self.controller.current
         view = self.controller.card(rec) if rec is not None else None
-        if viewer is None or view is None or self.shell.stage not in ("design", "check"):
+        from .shell import engineering_mode
+        self.over_model = viewer is not None and self.shell.stage in ("design", "check")
+        if view is None or not self.over_model and (engineering_mode() or not pr.on_page(rec)):
             self.hide()
             return
         container = self.shell.viewport.container()
@@ -395,7 +398,7 @@ class ReviewCard(Qt.QFrame):
                 details = Qt.QPlainTextEdit()
                 details.setReadOnly(True)
                 details.setPlainText(view["title"])
-                details.setFixedHeight(min(184, max(104, viewer.height() // 3)))
+                details.setFixedHeight(min(184, max(104, container.height() // 3)))
                 self.layout_.addWidget(details)
             else:
                 self.layout_.addWidget(label(view["title"], "section", wrap=True))
@@ -435,9 +438,23 @@ class ReviewCard(Qt.QFrame):
         show_all(self.layout_)
         self.layout_.activate()
         self.resize(self.width(), self.layout_.totalHeightForWidth(self.width()))
-        self.move(self.shell.viewport.at(viewer.width() - self.width() - 12, 56))
+        self._place()
         self.show()
         self.raise_()
+
+    def _place(self):
+        """Top right over the model. At the bottom right of a page, whose own buttons are at the top."""
+        if self.over_model:
+            viewer = self.shell.viewport.viewer
+            self.move(self.shell.viewport.at(viewer.width() - self.width() - 12, 56))
+        else:
+            area = self.parentWidget()
+            self.move(max(0, area.width() - self.width() - 16), max(0, area.height() - self.height() - 16))
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Resize and self.isVisible() and not self.over_model:
+            self._place()
+        return False
 
 
 def _describe(command):

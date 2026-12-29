@@ -125,3 +125,41 @@ def test_a_project_without_looks_never_loads_the_model_libraries():
             "import formamill.agent_service, formamill.ui.library, formamill.ui.inspector\ncompile_project(syn_f01())\n"
             "sys.exit(any(m in sys.modules for m in ('numpy', 'manifold3d', 'mitsuba', 'formamill.meshes')))")
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_an_open_client_request_is_shown_on_every_page():
+    """The client waits for the answer. Receipts and one-click fixes stay with the model."""
+    asked = proposals.Record(source="client", action=("create_project", {"label": "Wardrobe"}))
+    assert proposals.on_page(asked)
+    assert proposals.on_page(proposals.Record(source="client", proposal={"proposal": "a"}))
+    assert not proposals.on_page(proposals.Record(source="client", receipt={"application": "applied"}))
+    assert not proposals.on_page(proposals.Record(source="fix"))
+    assert not proposals.on_page(None)
+
+
+def test_a_photo_meshes_a_copy_of_each_drilled_board(monkeypatch):
+    """FreeCAD keeps a mesh on the shape and measures by it, which made the next check refuse the project."""
+    from types import ModuleType, SimpleNamespace
+    for name in ("FreeCAD", "Part"):
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    monkeypatch.delitem(sys.modules, "formamill.freecad_host", raising=False)
+    from formamill import freecad_host as host
+
+    class Shape:
+        def __init__(self, live):
+            self.live = live
+
+        def copy(self):
+            return Shape(False)
+
+        def tessellate(self, _tolerance):
+            assert not self.live, "the live board was meshed"
+            return [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+
+    drilled = {"part_id": "a", "operation_ids": ["hole"]}
+    result = {"parts": [drilled], "operations": [{"operation_id": "hole", "face": "x_min", "type": "hole", "validation_errors": []}]}
+    monkeypatch.setattr(host, "verify_geometry", lambda _doc: result)
+    board = SimpleNamespace(PartID="a", Shape=Shape(True), PropertiesList=["PartID"])
+    row = host.render_input(SimpleNamespace(Objects=[board]))["parts"][0]
+    assert row["native_mesh_mm"]["triangles"] == [(0, 1, 2)]
+    monkeypatch.delitem(sys.modules, "formamill.freecad_host")

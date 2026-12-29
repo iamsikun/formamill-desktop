@@ -172,7 +172,9 @@ def render_input(doc):
             raise ValueError(f"Resolve invalid operations on {row['part_id']} before rendering.")
         if row.get("outline") or any(op["face"] not in ("front", "back") or
                                      op["type"] in ("pocket", "mill_path", "kerf_slots") for op in operations):
-            vertices, faces = shapes[row["part_id"]].tessellate(0.05)
+            # A copy: FreeCAD keeps the mesh on the shape and then measures the shape by it, so the live board would
+            # no longer match its digest and the project would refuse every further edit.
+            vertices, faces = shapes[row["part_id"]].copy().tessellate(0.05)
             row["native_mesh_mm"] = {"points": [list(v) for v in vertices], "triangles": faces}
     return result
 

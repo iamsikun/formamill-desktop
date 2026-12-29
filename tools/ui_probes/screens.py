@@ -1122,6 +1122,73 @@ def client_project(ctx):
     ctx.shell.refresh()
 
 
+def _on_top(ctx):
+    """Is the review card really what a person sees and clicks there?"""
+    card = ctx.shell.review
+    inside = card.parentWidget().rect().contains(card.geometry())
+    found = [Qt.QApplication.widgetAt(card.mapToGlobal(b.geometry().center())) for b in card.findChildren(Qt.QPushButton)
+             if b.isVisible()]
+    return {"visible": card.isVisible(), "inside": inside,
+            "on_top": bool(found) and all(w is not None and card.isAncestorOf(w) for w in found)}
+
+
+def _request_on(ctx, show):
+    client_project(ctx)
+    ctx.client += (show,)
+    show()
+    for _ in range(10):                                  # the layout pass that raises the page comes a moment later
+        Qt.QApplication.processEvents()
+        time.sleep(.05)
+
+
+def client_on_projects(ctx):
+    _request_on(ctx, ctx.shell.show_home)
+
+
+def client_on_make(ctx):
+    _request_on(ctx, lambda: ctx.shell.set_stage("make"))
+
+
+def client_on_quote(ctx):
+    _request_on(ctx, lambda: ctx.shell.set_stage("quote"))
+
+
+def client_on_page_check(ctx):
+    """The request is seen and answered from a page without the model, and the client goes on."""
+    owner, args, _code, name, _show = ctx.client
+    shell, dock = ctx.shell, ctx.shell.actions.assistant_dock
+    facts = {"stage": shell.stage, **_on_top(ctx)}
+    assert facts["visible"] and facts["inside"] and facts["on_top"], facts
+    shell.review.findChild(Qt.QPushButton, "FMReview_approve").click()
+    Qt.QApplication.processEvents()
+    made = dock.service.invoke("create_project", args, owner)
+    assert made["ok"], made
+    shell.assistant._poll()
+    for _ in range(10):
+        Qt.QApplication.processEvents()
+        time.sleep(.05)
+    facts.update(stage_after=shell.stage, hidden_after=not shell.review.isVisible())
+    assert facts["hidden_after"], facts
+    binding = {k: made["data"][k] for k in ("document", "project", "revision", "sequence")}
+    shell.show_home()                                    # the next change must be seen from there too
+    dock.service.invoke("preview", {**binding, "commands": [{"action": "Insert", "id": "B-1", "family": "base", "width": 600,
+                                                             "depth": 560, "height": 720, "unit": "mm", "position": [0, 0, 0]}]}, owner)
+    shell.assistant._poll()
+    for _ in range(10):
+        Qt.QApplication.processEvents()
+        time.sleep(.05)
+    facts["change"] = _on_top(ctx)
+    assert all(facts["change"].values()), facts
+    dock.disconnect_all()
+    for other in list(App.listDocuments()):
+        if other != name:
+            App.closeDocument(other)
+    App.setActiveDocument(name)
+    reset_assistant(ctx)
+    shell.set_stage("design")
+    return facts
+
+
 def client_project_check(ctx):
     owner, args, code, name = ctx.client
     dock, a = ctx.shell.actions.assistant_dock, ctx.shell.assistant
@@ -1833,6 +1900,9 @@ SCREENS = {
     "result-unknown": (result_unknown, result_unknown_check),
     "external": (external, external_check),
     "client-project": (client_project, client_project_check),
+    "client-on-projects": (client_on_projects, client_on_page_check),
+    "client-on-quote": (client_on_quote, client_on_page_check),
+    "client-on-make": (client_on_make, client_on_page_check),
     "room-fit": (room_fit, room_fit_check),
     "everyday-wardrobe": (everyday_wardrobe, _everyday_check),
     "everyday-corner": (everyday_corner, _everyday_check),
