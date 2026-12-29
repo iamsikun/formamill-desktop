@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from fractions import Fraction
 
+from . import starter
 from .nesting import make_parts, required_rotation
 
 DEFAULT = {"classification": "reference", "sheet_width": 2_440_000, "sheet_height": 1_220_000, "grain_axis": "x",
@@ -177,11 +178,21 @@ def _offcuts(b, spacing, trim, min_w, min_h):
     return [(trim + x, trim + y, w, h) for x, y, w, h in chosen]
 
 
-def plan_router(compiled, profile=None, catalog=None, remnants=()):
-    """Nest every in-scope make part. ``catalog`` (formamill.catalog) supplies sheet sizes and grain per material;
-    ``remnants`` are available offcuts (formamill.remnants.available rows) to use first."""
+def _stock(p, catalog, material, thickness):
+    """(sheet sizes, grain axis, known) for a board: the shop's catalogue, then the starter catalogue, then the profile."""
     from . import catalog as catalog_mod
 
+    if catalog and (sizes := catalog_mod.stock_sizes(catalog, material, thickness)):
+        return sizes, catalog_mod.material(catalog, material)["grain_axis"], True
+    if known := starter.stock(material, thickness):
+        return *known, True
+    return [[p["sheet_width"], p["sheet_height"]]], p["grain_axis"], False
+
+
+def plan_router(compiled, profile=None, catalog=None, remnants=()):
+    """Nest every in-scope make part. ``catalog`` (formamill.catalog) supplies sheet sizes and grain per material, before
+    the starter catalogue and the profile's own sheet;
+    ``remnants`` are available offcuts (formamill.remnants.available rows) to use first."""
     p = profile_of(profile)
     spacing, trim = p["spacing"], p["trim"]
     groups = defaultdict(list)
@@ -189,13 +200,10 @@ def plan_router(compiled, profile=None, catalog=None, remnants=()):
         groups[(row["material"], row["blank"][2], row["stock_batch"])].append(row)
     sheets, unplaced, strategies, assumptions = [], [], {}, []
     for (material, thickness, batch), rows in sorted(groups.items()):
-        entry = catalog_mod.material(catalog, material) if catalog else None
-        sizes = catalog_mod.stock_sizes(catalog, material, thickness) if catalog else []
-        if not sizes:
-            sizes = [[p["sheet_width"], p["sheet_height"]]]
+        sizes, grain_axis, known = _stock(p, catalog, material, thickness)
+        if not known:
             assumptions.append({"material": material, "thickness": thickness,
                                 "assumption": "SHEET_SIZE_FROM_PROFILE_DEFAULT"})
-        grain_axis = entry["grain_axis"] if entry and entry["thickness"] == thickness else p["grain_axis"]
         stocks = [{"kind": "remnant", "remnant_id": r["remnant_id"], "width": r["width"], "height": r["height"]}
                   for r in remnants if r["material"] == material and r["thickness"] == thickness
                   and r.get("grain_axis", "none") in (grain_axis, "none")]
@@ -238,8 +246,6 @@ def plan_router(compiled, profile=None, catalog=None, remnants=()):
 
 def verify_router(compiled, layout, catalog=None, remnants=()):
     """Independent check of a router layout: demand, dimensions, grain, bounds, spacing, stock and area."""
-    from . import catalog as catalog_mod
-
     if layout["revision"] != compiled["revision"] or layout["unit"] != "um" or layout["mode"] != "router":
         raise ValueError("Router layout revision, unit or mode differs.")
     p = profile_of(layout["profile"])
@@ -261,10 +267,10 @@ def verify_router(compiled, layout, catalog=None, remnants=()):
                 raise ValueError("Remnant sheet does not match the remnant store.")
             used_remnants[sheet["remnant_id"]] += 1
         else:
-            sizes = catalog_mod.stock_sizes(catalog, material, thickness) if catalog else []
-            allowed = sizes or [[p["sheet_width"], p["sheet_height"]]]
-            if [sheet["width"], sheet["height"]] not in allowed:
+            if [sheet["width"], sheet["height"]] not in _stock(p, catalog, material, thickness)[0]:
                 raise ValueError("Sheet size is not a stock size of this material.")
+        if sheet["grain"] != _stock(p, catalog, material, thickness)[1]:
+            raise ValueError("Sheet grain differs from the stock of this material.")
         x0, y0, x1, y1 = trim, trim, sheet["width"] - trim, sheet["height"] - trim
         rects = []
         for q in sheet["placements"]:

@@ -285,3 +285,59 @@ def test_drilling_follows_the_hinge_plate_rule_on_corners():
                 assert not [op for op in compiled["operations"] if op.get("validation_errors")]
                 missing = [i["subject"] for i in compiled["issues"] if i["code"] == "HARDWARE_DRILLING_UNDEFINED"]
                 assert missing == (["C/folding-hinges"] if corner == "L" else [])
+
+
+def test_every_board_is_nested_on_its_own_sheet(tmp_path):
+    from copy import deepcopy
+    import json
+    from zipfile import ZipFile
+
+    from formamill import nesting, router_nesting
+    from formamill.job import build
+    from formamill.production import nesting as report
+    from formamill.ui import make as view
+
+    insert = {"action": "Insert", "family": "wardrobe", "width": 900, "depth": 580, "height": 2100, "unit": "mm", "doors": 2}
+    p, compiled, _ = build_candidate(project("job-x"), [
+        {**insert, "id": "A"}, {**insert, "id": "B", "position": [2000, 0, 0]},
+        {"action": "SetMaterial", "target": "A", "surface": "body", "material": "EGGER_H3303_ST10_18"},
+        {"action": "SetMaterial", "target": "A", "surface": "front", "material": "EGGER_W1000_ST9_18"}])
+    saw = nesting.plan(compiled)
+    nesting.verify(compiled, saw)
+    router = router_nesting.plan_router(compiled)
+    router_nesting.verify_router(compiled, router)
+    for layout in (saw, router):
+        sheets = {(s["material"], s["thickness"]): (s["width"], s["height"], s["grain"]) for s in layout["sheets"]}
+        assert sheets["EGGER_H3303_ST10_18", 18_000] == (2_800_000, 2_070_000, "x")
+        assert sheets["EGGER_W1000_ST9_18", 18_000] == (2_800_000, 2_070_000, "none")
+        assert sheets["REF_WHITE_18", 18_000] == (2_440_000, 1_220_000, "x")
+        assert not layout["unplaced"] and layout["full_stock_area_um2"] == sum(s["width"] * s["height"] for s in layout["sheets"])
+    assert {a["material"] for a in router["assumptions"]} == {"REF_WHITE_18"}
+    # The project's sheet, kerf and trim: only the size gives way to the maker's.
+    small = nesting.plan(compiled, {**nesting.REFERENCE, "width": 700_000, "height": 700_000, "kerf": 4_000, "trim": 8_000})
+    nesting.verify(compiled, small)
+    assert {row["part_id"].split("/")[0] for row in small["unplaced"]} == {"B"}
+    assert {s["trim"] for s in small["sheets"]} == {8_000}
+    # Both checks refuse a catalogue board on the wrong sheet or grain.
+    for layout, check in ((saw, nesting.verify), (router, router_nesting.verify_router)):
+        for key, value in (("width", 2_440_000), ("grain", "y")):
+            bad = deepcopy(layout)
+            next(s for s in bad["sheets"] if s["material"] == "EGGER_H3303_ST10_18")[key] = value
+            with pytest.raises(ValueError):
+                check(compiled, bad)
+    # What an agent reads, the package holds and the window shows.
+    read = report(p, compiled)
+    assert {tuple(s["size"]) for s in read["saw"]["layout"]} == {(2_800_000, 2_070_000), (2_440_000, 1_220_000)}
+    build(p, tmp_path / "job.zip")
+    with ZipFile(tmp_path / "job.zip") as zf:
+        assert json.loads(zf.read("nesting.json"))["sheets"] == json.loads(json.dumps(saw["sheets"]))
+    counts = dict(view.materials_summary(saw))
+    assert counts["EGGER H3303 ST10 Natural Hamilton Oak"].endswith("2800 × 2070 mm")
+    assert "EGGER W1000" in view.own_sheets(compiled) and "2440" not in view.own_sheets(compiled)
+    assert view.own_sheets(compile_project(syn_box())) == ""
+
+
+def test_a_thickness_the_catalogue_does_not_list_uses_the_projects_sheet():
+    from formamill.nesting import REFERENCE, sheet_for
+    assert sheet_for(REFERENCE, "EGGER_W1000_ST9_18", 6_000) == (2_440_000, 1_220_000, "x")
+    assert starter.stock("REF_WHITE_18", 18_000) is None

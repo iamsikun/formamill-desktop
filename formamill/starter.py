@@ -52,6 +52,14 @@ KINDS = {"hinges": "hinge", "slide-pairs": "slide"}        # the cabinet's purch
 FITS = {"BLUM_563H": {"inside_deduction": 42_000}, "ACCURIDE_3832": {"side_clearance": 12_700}}
 
 
+def stock(material, thickness):
+    """([[width, height], ...], grain axis) of a catalogue board at its own thickness, else None."""
+    row = MATERIALS.get(material)
+    if row is None or row["thickness"] != thickness:
+        return None
+    return [[s["width"], s["height"]] for s in row["sheets"]], row["grain_axis"]
+
+
 def choices(kind):
     return [row for row in HARDWARE.values() if row["kind"] == KINDS[kind]]
 

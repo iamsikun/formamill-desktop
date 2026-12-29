@@ -19,7 +19,7 @@ For local development, install the optional locked SDK with `uv sync --frozen --
 - `SetFront` with `mixed` puts a drawer bank above or below the doors, with a fixed shelf between them.
 - `SetDivider` adds an upright. `SetRail` adds a hanging rail. `AddShelf`, `SetShelfHeight` and `SetRail` take a `bay`, counted from 1 at the left; 0 is the full width.
 - `SetCorner` makes an L-shaped corner with a folding pair of doors, or a blind corner. `Insert` takes `corner` and `corner_size` directly. An L corner has its walls at the left and the back; `Mirror` turns it into a right-hand corner.
-- `SetMaterial` and `SetHardware` accept the starter catalogue of real boards, hinges and slides. Every entry is reference data: it sizes the drawer box and names the item to buy, and the shop still confirms it.
+- `SetMaterial` and `SetHardware` accept the starter catalogue of real boards, hinges and slides. Every entry is reference data: it sizes the drawer box and names the item to buy, and the shop still confirms it. Both nesting layouts cut a catalogue board from its maker's sheet size and grain; every other board uses the project's sheet. `bill` gives the `size` of each sheet.
 - With `SetRoom`, `review` warns when the cabinets are wider than the wall, higher than the ceiling or in front of a door or window.
 
 ## Photographs of a revision

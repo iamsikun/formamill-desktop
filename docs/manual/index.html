@@ -1114,12 +1114,12 @@ figure.shot img { display: block; width: 100%; height: auto; border: 1px solid v
   <h4><span lang="en">Shop settings</span><span lang="zh">工艺设置</span></h4>
   <ul lang="en">
     <li><span class="ui">Rule set</span> — the construction rules in use (<code>REF_JOINERY_1</code>), marked <span class="ui">reference</span> until the factory approves them.</li>
-    <li><span class="ui">Sheet stock</span> — the size of the boards you buy (<span class="ui">X</span> × <span class="ui">Y</span>, 2440 × 1220 mm by default), the saw <span class="ui">Kerf</span> (3.2 mm) and the edge <span class="ui">Trim</span> (5 mm). These drive the sheet layouts in Make. They are reference values: confirm them with the shop.</li>
+    <li><span class="ui">Sheet stock</span> — the size of the boards you buy (<span class="ui">X</span> × <span class="ui">Y</span>, 2440 × 1220 mm by default), the saw <span class="ui">Kerf</span> (3.2 mm) and the edge <span class="ui">Trim</span> (5 mm). These drive the sheet layouts in Make. Boards from the catalogue, such as EGGER, are cut from the maker's own sheet size instead; kerf and trim still apply. They are reference values: confirm them with the shop.</li>
     <li><span class="ui">Quote rates</span> — how many quote lines still have no rate. Rates are entered in the Quote stage (<a href="#quote">Chapter 12</a>).</li>
   </ul>
   <ul lang="zh">
     <li><span class="ui">规则集</span>——当前使用的结构规则（<code>REF_JOINERY_1</code>），在工厂批准前标为<span class="ui">参考</span>。</li>
-    <li><span class="ui">原板</span>——采购板材的尺寸（<span class="ui">X</span> × <span class="ui">Y</span>，默认 2440 × 1220 毫米）、<span class="ui">锯缝</span>（3.2 毫米）和<span class="ui">修边</span>（5 毫米）。它们决定生产阶段的排版。这些是参考值，请与车间确认。</li>
+    <li><span class="ui">原板</span>——采购板材的尺寸（<span class="ui">X</span> × <span class="ui">Y</span>，默认 2440 × 1220 毫米）、<span class="ui">锯缝</span>（3.2 毫米）和<span class="ui">修边</span>（5 毫米）。它们决定生产阶段的排版。目录中的板材（如 EGGER）改用厂家的原板尺寸，锯缝和修边仍然有效。这些是参考值，请与车间确认。</li>
     <li><span class="ui">报价费率</span>——还有多少报价项没有费率。费率在报价阶段输入（<a href="#quote">第 12 章</a>）。</li>
   </ul>
   <h4 id="inspector-scope"><span lang="en">In the cut list</span><span lang="zh">纳入拆单</span></h4>
@@ -1480,8 +1480,8 @@ figure.shot img { display: block; width: 100%; height: auto; border: 1px solid v
   <h3 id="make-scope"><span lang="en">What's in this job</span><span lang="zh">本次工单包含什么</span></h3>
   <p lang="en">The left panel starts with <span class="ui">In this job</span>: one checkbox per cabinet, with the number of parts in each. Tick the cabinets to be made and choose <span class="ui">Apply cut-list scope…</span>. FormaMill asks you to confirm — this decides what gets cut — and records the choice against the revision. It is not a factory approval.</p>
   <p lang="zh">左侧面板顶部是<span class="ui">本次工单</span>：每个柜体一个复选框，并显示其零件数量。勾选需要生产的柜体，然后点击<span class="ui">应用拆单范围…</span>。由于这决定了要开料的内容，FormaMill 会要求确认，并将选择记录在当前修订中。这不是工厂批准。</p>
-  <p lang="en">Below it are the <span class="ui">Sheet stock</span> (<span class="ui">X</span>, <span class="ui">Y</span>, <span class="ui">Kerf</span>, <span class="ui">Trim</span>) — reference values to confirm with the shop — and <span class="ui">Materials</span>, how many sheets each material needs. On large projects the sheet counts show <span class="ui">Calculating…</span> for a moment while the layout is worked out in the background; you can keep working.</p>
-  <p lang="zh">下方是<span class="ui">原板</span>（<span class="ui">X</span>、<span class="ui">Y</span>、<span class="ui">锯缝</span>、<span class="ui">修边</span>）——需与车间确认的参考值——以及<span class="ui">材料</span>，即每种材料需要的原板张数。大型工程在后台计算排版时，张数会短暂显示<span class="ui">计算中…</span>，您可以继续工作。</p>
+  <p lang="en">Below it are the <span class="ui">Sheet stock</span> (<span class="ui">X</span>, <span class="ui">Y</span>, <span class="ui">Kerf</span>, <span class="ui">Trim</span>) — reference values to confirm with the shop — and <span class="ui">Materials</span>, how many sheets of which size each material needs. On large projects the sheet counts show <span class="ui">Calculating…</span> for a moment while the layout is worked out in the background; you can keep working.</p>
+  <p lang="zh">下方是<span class="ui">原板</span>（<span class="ui">X</span>、<span class="ui">Y</span>、<span class="ui">锯缝</span>、<span class="ui">修边</span>）——需与车间确认的参考值——以及<span class="ui">材料</span>，即每种材料需要的原板张数和尺寸。大型工程在后台计算排版时，张数会短暂显示<span class="ui">计算中…</span>，您可以继续工作。</p>
 
   <h3 id="make-cutlist"><span lang="en">Reading the cut list</span><span lang="zh">阅读拆单</span></h3>
   <p lang="en">The middle shows every part, grouped by material and thickness. Each group heading says how many parts, how many sheets and how much of the sheets is used (<span class="ui">21 parts · 4 sheets · 68% used</span>).</p>
@@ -2043,8 +2043,8 @@ figure.shot img { display: block; width: 100%; height: auto; border: 1px solid v
   <details>
     <summary><span lang="en">A part says “Does not fit stock”</span><span lang="zh">零件显示“原板放不下”</span></summary>
     <div class="body">
-      <p lang="en">Its blank is longer or wider than the sheet minus trim. Make the cabinet smaller, split the part, or — if the shop really has larger sheets — change <span class="ui">Sheet stock</span>.</p>
-      <p lang="zh">其开料尺寸超过原板减去修边后的尺寸。请缩小柜体、拆分零件，或在车间确有更大板材时修改<span class="ui">原板</span>。</p>
+      <p lang="en">Its blank is longer or wider than the sheet minus trim. Make the cabinet smaller, split the part, or — if the shop really has larger sheets — change <span class="ui">Sheet stock</span>. A catalogue board always uses the maker's sheet size.</p>
+      <p lang="zh">其开料尺寸超过原板减去修边后的尺寸。请缩小柜体、拆分零件，或在车间确有更大板材时修改<span class="ui">原板</span>。目录板材始终使用厂家的原板尺寸。</p>
     </div>
   </details>
   <details>

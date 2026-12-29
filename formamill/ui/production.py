@@ -59,8 +59,9 @@ add({
     "prod.rules.taller": ("Taller doors", "更高的门", "更高的門"),
     "prod.router": ("Router nesting", "数控排版", "數控排版"),
     "prod.router.use": ("Nest for a CNC router", "按数控开料机排版", "按數控開料機排版"),
-    "prod.router.hint": ("Parts need not lie on saw lines. Reference layout only: it holds no toolpaths.",
-                         "板件不必沿锯切线排列。仅为参考排版，不含刀路。", "板件不必沿鋸切線排列。僅為參考排版，不含刀路。"),
+    "prod.router.hint": ("Parts need not lie on saw lines. Catalogue boards keep the maker's sheet size. Reference layout only: it holds "
+                         "no toolpaths.", "板件不必沿锯切线排列。目录板材使用厂家原板尺寸。仅为参考排版，不含刀路。",
+                         "板件不必沿鋸切線排列。目錄板材使用廠家原板尺寸。僅為參考排版，不含刀路。"),
     "prod.router.more": ("Offcuts and small parts", "余料与小件", "餘料與小件"),
     "prod.router.grain": ("Sheet grain", "原板纹理", "原板紋理"),
     "prod.router.grain.x": ("Along X", "沿 X", "沿 X"), "prod.router.grain.y": ("Along Y", "沿 Y", "沿 Y"),

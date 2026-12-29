@@ -1394,6 +1394,26 @@ def make_find_check(ctx):
             "model_selection": ctx.shell.context.selection()}
 
 
+def make_own_sheets(ctx):
+    """A catalogue board is laid out on the maker's sheet, next to the project's sheet for the other boards."""
+    _everyday(ctx, "left", [{"action": "SetMaterial", "target": "left", "surface": "body", "material": "EGGER_H3303_ST10_18",
+                             "scope": "instance"}])
+    make_stage(ctx)
+    page = ctx.shell.make.page
+    page.tabs.changed.emit("sheets")
+    page.tabs.set_current("sheets")
+    Qt.QApplication.processEvents()
+
+
+def make_own_sheets_check(ctx):
+    drawn = sorted({(v.drawing["material"], *v.drawing["size"]) for v in ctx.shell.make.page.views})
+    ctx.shell.set_stage("design")
+    ctx.shell.history("undo")
+    assert ("EGGER_H3303_ST10_18", 2_800_000, 2_070_000) in drawn, drawn
+    assert ("REF_WHITE_18", 2_440_000, 1_220_000) in drawn, drawn
+    return {"drawn": drawn}
+
+
 def make_export(ctx):
     make_stage(ctx)
     data = ctx.shell.make.start("export_job")
@@ -1826,6 +1846,7 @@ SCREENS = {
     "check-open": (check_open_editor, check_open_check),
     "check-filter": (check_filter, check_filter_check),
     "make": (make_stage, make_check),
+    "make-own-sheets": (make_own_sheets, make_own_sheets_check),
     "make-find": (make_find, make_find_check),
     "make-export": (make_export, make_export_check),
     "make-render": (make_render, make_render_check),

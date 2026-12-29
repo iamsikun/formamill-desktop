@@ -6,6 +6,8 @@ from fractions import Fraction
 from heapq import heapify, heappop, heappush
 from itertools import groupby
 
+from . import starter
+
 REFERENCE = {"id": "REF_SHEET_2440x1220", "classification": "reference",
              "width": 2_440_000, "height": 1_220_000, "trim": 5_000, "kerf": 3_200, "grain_axis": "x"}
 GRAIN_AXES = {"x", "y", "none"}
@@ -192,15 +194,25 @@ def _profile(profile):
     return profile
 
 
+def sheet_for(profile, material, thickness):
+    """(width, height, grain axis) of the sheet a board is cut from: the maker's sheet for a catalogue board, else the
+    project's sheet stock. Trim and kerf belong to the saw, so they always come from the project."""
+    if known := starter.stock(material, thickness):
+        (width, height), *_ = known[0]
+        return width, height, known[1]
+    return profile["width"], profile["height"], profile["grain_axis"]
+
+
 def plan(compiled, profile=None):
     profile = _profile(profile)
-    sw, sh, trim, kerf, grain_axis = (profile[k] for k in ("width", "height", "trim", "kerf", "grain_axis"))
+    trim, kerf = profile["trim"], profile["kerf"]
     parts_by_stock = defaultdict(list)
     for row in make_parts(compiled):
         parts_by_stock[(row["material"], row["blank"][2], row["stock_batch"])].append(row)
     sheets, unplaced, strategies = [], [], {}
-    usable = [trim, trim, sw - 2 * trim, sh - 2 * trim]
     for (material, thickness, batch), rows in sorted(parts_by_stock.items()):
+        sw, sh, grain_axis = sheet_for(profile, material, thickness)
+        usable = [trim, trim, sw - 2 * trim, sh - 2 * trim]
         roots, missing, strategy = _best_pack(rows, usable, kerf, grain_axis)
         strategies[f"{material}/{thickness}/{batch}"] = strategy
         for row in sorted(missing, key=lambda r: r["part_id"]):
@@ -244,7 +256,7 @@ def verify(compiled, layout):
             part = requested[pid]
             if (part["material"], part["blank"][2], part["stock_batch"]) != (
                 stock["material"], stock["thickness"], stock["batch"]
-            ) or stock["grain"] != profile["grain_axis"]:
+            ):
                 raise ValueError("Material, thickness, batch, or grain mixed on sheet.")
             rotated = node["rotated_90"]
             needed = required_rotation(part, stock["grain"])
@@ -283,8 +295,11 @@ def verify(compiled, layout):
             raise ValueError("Duplicate stock identifier.")
         names.add(sheet["stock_id"])
         w, h, trim = (sheet[k] for k in ("width", "height", "trim"))
-        if [w, h, trim] != [profile[k] for k in ("width", "height", "trim")]:
+        width, height, grain = sheet_for(profile, sheet["material"], sheet["thickness"])
+        if [w, h, trim] != [width, height, profile["trim"]]:
             raise ValueError("Stock dimensions differ.")
+        if sheet["grain"] != grain:
+            raise ValueError("Material, thickness, batch, or grain mixed on sheet.")
         check(sheet["tree"], [trim, trim, w - 2 * trim, h - 2 * trim], sheet)
     for row in layout["unplaced"]:
         if row["blank"] != requested[row["part_id"]]["blank"]:

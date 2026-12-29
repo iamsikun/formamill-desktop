@@ -280,6 +280,9 @@ class InspectorView(Qt.QScrollArea):
                                  on_commit=lambda v, key=key: self._stock(p, key, v))
             field.setObjectName(f"FMStock_{key}")
             shop.body.addWidget(field)
+        from ..make import own_sheets
+        if compiled and (own := own_sheets(compiled, language_code(), self.shell.prefs.units)):
+            shop.body.addWidget(label(own, "hint", wrap=True))
         rates = label(view["rates"], None, "warn" if unpriced else "ok")
         shop.row(ui_text("ins.rates"), rates)
         self.layout_.addWidget(shop)

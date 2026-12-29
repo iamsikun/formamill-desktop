@@ -9,6 +9,7 @@ import FreeCAD as App
 from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
 from ...desktop_locale import language_code, ui_text
+from ..units import format_length
 from ...nesting import REFERENCE
 from .. import make as model
 from . import production_view, theme
@@ -20,9 +21,10 @@ ROLE = QtCore.Qt.UserRole
 class SheetView(Qt.QWidget):
     """One sheet drawn at scale with part IDs; the found part is highlighted."""
 
-    def __init__(self, drawing, parent=None):
+    def __init__(self, drawing, units="mm", parent=None):
         super().__init__(parent)
         self.drawing = drawing
+        self.size_text = " × ".join(format_length(v, units) for v in drawing["size"]) + " " + ui_text(f"unit.{units}")
         self.highlight = None
         self.setMinimumHeight(150)
         self.setAccessibleName(drawing["stock_id"])
@@ -39,7 +41,7 @@ class SheetView(Qt.QWidget):
         origin = QtCore.QPointF(area.left(), area.top())
         p.setPen(theme.color("text2"))
         p.setFont(theme.ui_font(11, 600))
-        p.drawText(QtCore.QPointF(area.left(), 13), f"{self.drawing['stock_id']} · {self.drawing['usage']}%")
+        p.drawText(QtCore.QPointF(area.left(), 13), f"{self.drawing['stock_id']} · {self.size_text} · {self.drawing['usage']}%")
         sheet = QtCore.QRectF(origin, QtCore.QSizeF(w_um * scale, h_um * scale))
         p.fillRect(sheet, theme.color("panel2"))
         p.setPen(QtGui.QPen(theme.color("line2"), 1))
@@ -328,6 +330,8 @@ class MakeLeft(Qt.QScrollArea):
             grid.addWidget(field, i // 2, i % 2)
         stock.body.addLayout(grid)
         stock.body.addWidget(label(ui_text("make.stock.hint"), "hint", wrap=True))
+        if own := model.own_sheets(compiled, language_code(), shell.prefs.units):
+            stock.body.addWidget(label(own, "hint", wrap=True))
         self.layout_.addWidget(stock)
         if data is None:
             data = self.c.cut_list()
@@ -336,7 +340,7 @@ class MakeLeft(Qt.QScrollArea):
         materials = Section(ui_text("make.materials"))
         if data["pending"]:
             materials.body.addWidget(label(ui_text("cut.calculating"), "hint"))
-        for name, count in model.materials_summary(data["layout"], language_code()):
+        for name, count in model.materials_summary(data["layout"], language_code(), shell.prefs.units):
             materials.row(name, label(count, "sub"))
         self.layout_.addWidget(materials)
         self.layout_.addStretch(1)
@@ -391,7 +395,7 @@ class MakePage(Qt.QWidget):
 
     def _build_router(self):
         p = self.c.shell.context.project()
-        self.router.show_layout(self.layout_data, p is not None and "router_profile" in p, self.c.found)
+        self.router.show_layout(self.layout_data, p is not None and "router_profile" in p, self.c.found, self.c.shell.prefs.units)
 
     def refresh(self, data=None):
         shell = self.c.shell
@@ -451,18 +455,19 @@ class MakePage(Qt.QWidget):
 
     def _build_sheets(self):
         layout = getattr(self, "layout_data", None)
-        if layout is None or self.sheets_built is layout:
+        units = self.c.shell.prefs.units
+        if layout is None or (self.sheets_built is layout and self.sheets_units == units):
             return
         from .widgets import clear as clear_layout
         clear_layout(self.sheets_grid)
         self.views = []
         for i, sheet in enumerate(layout["sheets"]):
-            view = SheetView(model.sheet_drawing(sheet))
+            view = SheetView(model.sheet_drawing(sheet), units)
             view.highlight = self.c.found
             self.sheets_grid.addWidget(view, i // 2, i % 2)
             view.show()
             self.views.append(view)
-        self.sheets_built = layout
+        self.sheets_built, self.sheets_units = layout, units
 
     def _clicked(self, item, _col):
         part = item.data(0, ROLE)

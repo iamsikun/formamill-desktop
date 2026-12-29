@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from ..nesting import make_parts, plan
+from ..starter import stock as catalogue_stock
 from ..production import router_layout
 from ..quotation import estimate
 from .catalog import MATERIAL, board_name, name
@@ -35,6 +36,8 @@ add({
     "make.stock": ("Sheet stock", "原板", "原板"),
     "make.stock.hint": ("Reference values. Confirm stock and kerf with the shop.", "参考值。请与工厂确认原板和锯缝。",
                         "參考值。請與工廠確認原板和鋸縫。"),
+    "make.stock.own": ("Cut from the maker's own sheet, not the size above: {names}.", "以下板材按厂家原板尺寸排版，不使用上面的尺寸：{names}。",
+                       "以下板材按廠家原板尺寸排版，不使用上面的尺寸：{names}。"),
     "make.materials": ("Materials", "材料", "材料"),
     "make.material.sheets": ("{n} sheets", "{n} 张", "{n} 張"),
     "make.material.sheet": ("1 sheet", "1 张", "1 張"),
@@ -187,12 +190,26 @@ def sheet_drawing(sheet):
                       for leaf in _leaves(sheet["tree"])], "usage": sheet_usage(sheet), "material": sheet["material"]}
 
 
-def materials_summary(layout, lang="en"):
+def _size(width, height, lang, units):
+    return f"{format_length(width, units)} × {format_length(height, units)} {text('unit.' + units, lang)}"
+
+
+def materials_summary(layout, lang="en", units="mm"):
+    """How many sheets of which size each material needs."""
     counts = {}
     for sheet in layout["sheets"]:
-        counts[sheet["material"]] = counts.get(sheet["material"], 0) + 1
-    return [(name(MATERIAL, m, lang), text("make.material.sheet", lang) if n == 1 else text("make.material.sheets", lang, n=n))
-            for m, n in sorted(counts.items())]
+        key = sheet["material"], sheet["width"], sheet["height"]
+        counts[key] = counts.get(key, 0) + 1
+    return [(name(MATERIAL, m, lang), (text("make.material.sheet", lang) if n == 1 else text("make.material.sheets", lang, n=n))
+             + f"\n{_size(w, h, lang, units)}") for (m, w, h), n in sorted(counts.items())]
+
+
+def own_sheets(compiled, lang="en", units="mm"):
+    """Which boards in the job ignore the project's sheet size because the catalogue knows theirs; "" for none."""
+    known = {row["material"]: stock[0][0] for row in make_parts(compiled)
+             if (stock := catalogue_stock(row["material"], row["blank"][2]))}
+    return text("make.stock.own", lang, names=", ".join(
+        f"{name(MATERIAL, m, lang)} ({_size(*size, lang, units)})" for m, size in sorted(known.items()))) if known else ""
 
 
 def output_entries(tasks, current_revision, lang="en"):

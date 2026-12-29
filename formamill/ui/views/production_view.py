@@ -227,10 +227,10 @@ class RouterPage(Qt.QWidget):
         box.addWidget(scroll, 1)
         self.views, self.shown = [], None
 
-    def show_layout(self, layout, on, found=None):
+    def show_layout(self, layout, on, found=None, units="mm"):
         from .make_view import SheetView
         lang = language_code()
-        key = id(layout), on, lang
+        key = id(layout), on, lang, units
         if key == self.shown:
             return
         self.shown, self.kept = key, layout          # keeping the layout keeps its id from being used again
@@ -246,7 +246,7 @@ class RouterPage(Qt.QWidget):
         self.saw.setText(f"{view['saw']} · {ui_text('prod.router.package')}" if "saw" in view else "")
         self.problem.setText(view["problem"] or "")
         for i, drawing in enumerate(view["sheets"]):
-            sheet = SheetView(drawing)
+            sheet = SheetView(drawing, units)
             sheet.highlight = found
             self.grid.addWidget(sheet, i // 2, i % 2)
             sheet.show()
