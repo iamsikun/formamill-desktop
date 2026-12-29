@@ -5,18 +5,18 @@ from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
-import sys
 import time
 
-import drjit as dr
 import mitsuba as mi
 import numpy as np
 from PIL import Image
 
 from ..domain import digest
-from . import boards, dimensions, settings
+from . import boards, dimensions, room, settings
 from .camera import Layout, camera
+from .device import BATCH, DENOISERS, choose, develop, flat_colours, on_gpu, trace, wants_colours
 from .scene import Scene, stage
+from .tone import to_bytes
 
 
 def sensor(cam, w, h):
@@ -32,67 +32,16 @@ def sensor(cam, w, h):
                                   "rfilter": {"type": "box"}, "pixel_format": "rgb"}, **extra})
 
 
-def denoise_cpu(pixels, preview):
-    import pyoidn
-    return pyoidn.denoise(np.ascontiguousarray(pixels, dtype=np.float32),
-                          hdr=True, quality="balanced" if preview else "high")
+SAMPLES = {True: {"preview": 12, "standard": 64, "print": 160}, False: {"preview": 5, "standard": 16, "print": 56}}
 
 
-def render_rgb(scene, eye, integrator, spp, seed):
-    """Return linear RGB for our three-channel HDR film, including visibility passes."""
-    if sys.platform != "darwin" or mi.variant() != "scalar_rgb":
-        return np.array(mi.render(scene, sensor=eye, integrator=integrator, spp=spp, seed=seed))
-    # The signed FreeCAD Python on macOS cannot run the JIT bitmap converter used by
-    # HDRFilm.develop(). Read the raw scalar accumulation and normalize the RGB sums here.
-    integrator.render(scene, sensor=eye, spp=spp, seed=seed, develop=False)
-    rgbw = np.asarray(eye.film().develop(raw=True))
-    if rgbw.ndim != 3 or rgbw.shape[-1] != 4:
-        raise RuntimeError("Expected an RGB film with a sample weight channel.")
-    weight = rgbw[..., 3:]
-    return rgbw[..., :3] / np.where(weight == 0, 1.0, weight)
+def path_integrator(quality, hide):
+    return {"type": "path", "max_depth": 7 if quality == "preview" else 10, "rr_depth": 4, "hide_emitters": hide}
 
 
-def trace(scene, cam, size, quality, gpu):
-    start_time = time.perf_counter()
-    w, h = size
-    eye = sensor(cam, w, h)
-    spp = ({"preview": 12, "standard": 64, "print": 160} if gpu else
-           {"preview": 5, "standard": 20, "print": 64})[quality]
-    path = {"type": "path", "max_depth": 7 if quality == "preview" else 10, "rr_depth": 4,
-            "hide_emitters": cam["hide_emitters"]}
-    if not gpu:
-        # The scalar AOV integrator is disproportionately expensive. The CPU filter uses RGB alone.
-        raw = render_rgb(scene, eye, mi.load_dict(path), spp, 197)
-        traced = time.perf_counter()
-        pixels = denoise_cpu(raw, quality == "preview")
-        return pixels, spp, traced - start_time, time.perf_counter() - traced
-    integrator = mi.load_dict({"type": "aov", "aovs": "albedo:albedo,normals:sh_normal", "beauty": path})
-    # Dr.Jit works in wavefronts. Avoid allocating hundreds of millions of paths at once.
-    batch = min(spp, max(1, 4_200_000 // (w * h)))
-    result = None
-    for start in range(0, spp, batch):
-        n = min(spp - start, batch)
-        sample = mi.render(scene, sensor=eye, integrator=integrator, spp=n, seed=197 + start)
-        result = sample * (n / spp) if result is None else result + sample * (n / spp)
-        dr.eval(result)
-    dr.sync_thread()
-    traced = time.perf_counter()
-    denoise = mi.OptixDenoiser([w, h], albedo=True, normals=True)
-    result = denoise(result[:, :, :3], result[:, :, 3:6], result[:, :, 6:9],
-                     to_sensor=eye.world_transform().inverse())
-    return np.array(result), spp, traced - start_time, time.perf_counter() - traced
-
-
-def display(data, stops):
+def display(data, stops, tone="photo"):
     """Soft shoulder in scene linear, then sRGB. Keep white paint and stone distinct."""
-    image = np.empty(data.shape, dtype=np.uint8)
-    for y in range(0, len(data), 256):
-        rgb = np.maximum(data[y:y + 256] * (2. ** stops), 0)
-        x = rgb * .72
-        film = (x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14)
-        srgb = np.where(film < .0031308, 12.92 * film, 1.055 * film ** (1 / 2.4) - .055)
-        image[y:y + 256] = np.rint(255 * np.clip(srgb, 0, 1)).astype(np.uint8)
-    return Image.fromarray(image)
+    return Image.fromarray(to_bytes(data, stops, tone))
 
 
 def checksum(path):
@@ -116,33 +65,50 @@ def write_image(image, output, name):
             "preview": preview.name, "preview_sha256": checksum(preview)}
 
 
-def mask_coverage(scene, cam, size, gpu):
+def mask_coverage(scene, cam, size):
     """A one-bounce visibility pass. A white hit includes transparent panes, down to their real contour."""
     w, h = size
     eye = sensor(cam, w, h)
     integrator = mi.load_dict({"type": "path", "max_depth": 1})
-    samples = 4 if gpu else 2
-    batch = min(samples, max(1, 4_200_000 // (w * h))) if gpu else samples
+    samples = 4 if on_gpu() else 2
+    batch = min(samples, max(1, BATCH // (w * h))) if on_gpu() else samples
     coverage = np.ones((h, w), dtype=np.float32)
     for start in range(0, samples, batch):
         n = min(samples - start, batch)
-        result = render_rgb(scene, eye, integrator, n, 197 + start)
+        result = develop(scene, eye, integrator, n, 197 + start)
         coverage -= result[:, :, 0] * (n / samples)
     return np.rint(255 * np.clip(coverage, 0, 1)).astype(np.uint8)
 
 
-def write_mask(scene, foreground, cam, size, output, view, gpu):
-    mask = mask_coverage(scene, cam, size, gpu)
+def write_mask(scene, foreground, cam, size, output, view):
+    mask = mask_coverage(scene, cam, size)
     path = output / (view + "-mask.png")
     Image.fromarray(mask).save(path)
     info = {"mask": path.name, "mask_sha256": checksum(path)}
     if foreground is not None:
-        combined = np.maximum(mask, mask_coverage(foreground, cam, size, gpu))
+        combined = np.maximum(mask, mask_coverage(foreground, cam, size))
         if not np.array_equal(combined, mask):
             path = output / (view + "-foreground.png")
             Image.fromarray(combined).save(path)
             info.update(foreground=path.name, foreground_sha256=checksum(path))
     return info
+
+
+def shot(source, view, aspect):
+    """The camera for one view, which set it needs and whether the off-camera softboxes must be hidden."""
+    recipe, layout = source.recipe, source.layout
+    saved = view == "overview" and recipe.get("camera")
+    cam = room.camera(source, recipe["camera"], aspect) if saved else camera(layout, recipe, view, aspect)
+    mode = ("elevation" if view == "elevation" else
+            "open" if cam["eye"][2] >= source.ceiling_height - .005 or view == "high" else "interior")
+    if layout.canvas:
+        mode = "open" if layout.canvas["back"][2] > .0001 else "elevation"
+    # At extreme camera rotations or fields of view a softbox may be seen from the front.
+    hide = bool(saved) or mode != "interior" or (
+        abs(recipe.get("angle", 32 if view == "detail" else layout.angle())) + .5 * cam["fov"] > 45)
+    if room.of(source):                  # the open side of a room holds one softbox, and the sky must stay visible
+        hide = False
+    return {**cam, "mode": mode, "hide_emitters": hide, "open_walls": room.open_sides(source, cam["eye"])}
 
 
 def render(compiled, options, output, *, device="auto", artwork=None, sample=None, input_sha256=None):
@@ -155,8 +121,7 @@ def render(compiled, options, output, *, device="auto", artwork=None, sample=Non
                     [r for r in compiled.get("visual", {}).get("placements", []) if r["part"] == "leg"])
     rows = layout.rows
     size = dimensions(recipe)
-    gpu = device == "cuda" or (device == "auto" and dr.has_backend(dr.JitBackend.CUDA))
-    mi.set_variant("cuda_ad_rgb" if gpu else "scalar_rgb")
+    device = choose(device)
     print(f"Mitsuba {mi.__version__} / {mi.variant()} / {len(rows)} parts", flush=True)
     geometry = time.perf_counter()
     source = Scene(layout, recipe, compiled, artwork, sample)
@@ -173,7 +138,7 @@ def render(compiled, options, output, *, device="auto", artwork=None, sample=Non
         "manufacturing_digest": compiled["manufacturing_digest"], "compiler_version": compiled["compiler_version"],
         "input_sha256": input_sha256 or digest(compiled),
         "engine": "Mitsuba", "engine_version": mi.__version__, "variant": mi.variant(),
-        "denoiser": "OptiX" if gpu else "Open Image Denoise",
+        "denoiser": DENOISERS[device],
         "setup_seconds": {"device": round(geometry - prepared, 3), "geometry": round(built - geometry, 3),
                           "materials_bvh": round(time.perf_counter() - built, 3)},
         "renderer_source_sha256": digest({p.name: checksum(p) for p in Path(__file__).parent.glob("*.py")}),
@@ -184,22 +149,30 @@ def render(compiled, options, output, *, device="auto", artwork=None, sample=Non
     }
     for view in recipe["views"]:
         started = time.perf_counter()
-        cam = camera(layout, recipe, view, size[0] / size[1])
-        mode = ("elevation" if view == "elevation" else
-                "open" if cam["eye"][2] >= source.ceiling_height - .005 or view == "high" else "interior")
-        if layout.canvas:
-            mode = "open" if layout.canvas["back"][2] > .0001 else "elevation"
-        if mode not in scenes:
-            scenes[mode] = source.for_camera(mode)
-        scene = scenes[mode]
+        cam = shot(source, view, size[0] / size[1])
+        mode, walls = cam.pop("mode"), cam.pop("open_walls")
+        if (mode, walls) not in scenes:
+            scenes[mode, walls] = (source.for_camera(mode, open_walls=walls),
+                                   source.flat_scene(mode, walls) if wants_colours() else None)
+        scene, flat = scenes[mode, walls]
         cam["set"] = mode
-        # At extreme camera rotations or fields of view a softbox may be seen from the front.
-        cam["hide_emitters"] = mode != "interior" or (
-            abs(recipe.get("angle", 32 if view == "detail" else layout.angle())) + .5 * cam["fov"] > 45)
-        pixels, samples, tracing, denoising = trace(scene, cam, size, recipe["quality"], gpu)
-        info = write_image(display(pixels, recipe["exposure"]), output, view)
+        samples = SAMPLES[on_gpu()][recipe["quality"]]
+        fast = recipe["quality"] == "preview"
+        colours = flat and flat_colours(flat, sensor(cam, *size), 2 if fast else 6)
+        pixels, tracing, denoising = trace(scene, sensor(cam, *size), size, samples,
+                                           path_integrator(recipe["quality"], cam["hide_emitters"]),
+                                           fast=fast, colours=colours)
+        image = display(pixels, recipe["exposure"], recipe["tone"])
+        info = {}
+        if recipe["facts"]:
+            from .facts import label, measure, save_label
+            ids, table = source.identify(scene, sensor(cam, *size))
+            info["facts"] = measure(source, cam, np.asarray(image), ids, table)
+            save_label(label(image, ids, table), output / (view + "-labels.jpg"))
+            info["labels_sha256"] = checksum(output / (view + "-labels.jpg"))
+        info.update(write_image(image, output, view))
         if mask is not None:
-            info.update(write_mask(mask, foreground, cam, size, output, view, gpu))
+            info.update(write_mask(mask, foreground, cam, size, output, view))
         seconds = round(time.perf_counter() - started, 3)
         manifest["views"][view] = {**info, **cam, "seconds": seconds, "samples": samples,
                                    "trace_seconds": round(tracing, 3), "denoise_seconds": round(denoising, 3)}

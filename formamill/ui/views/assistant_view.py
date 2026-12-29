@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
-from ...agent_service import LOCAL, ToolError
+from ...agent_service import DRAFTS, LOCAL, ToolError
 from ...desktop_locale import chinese, language_code, ui_text
 from .. import activity as act
 from .. import proposals as pr
@@ -73,6 +73,7 @@ class AssistantController(QtCore.QObject):
 
         dock.service.on_preview = on_preview
         dock.service.on_authorize = on_action
+        dock.service.on_drafts = self.shell.context.schedule
 
     def _present_external(self):
         """Only the request actually visible at the head of the approval queue may be reviewed."""
@@ -87,7 +88,7 @@ class AssistantController(QtCore.QObject):
             from ..strings import S
             action, args = card.value
             rec = pr.Record(source="client", owner=card.owner, client=self.client_name(card.owner),
-                            summary=ui_text(f"action.{action}") if f"action.{action}" in S else action)
+                            summary=ui_text(f"action.{action}", n=args.get("drafts", DRAFTS)) if f"action.{action}" in S else action)
             rec.action = (action, args)
             rec.pinned_revision = args["revision"]
             if action == "render":

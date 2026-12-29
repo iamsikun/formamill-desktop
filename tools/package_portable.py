@@ -6,6 +6,7 @@ from hashlib import file_digest
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -15,6 +16,18 @@ from tools.verify_release_archives import PORTABLE, PORTABLE_INPUTS, mounted, ve
 
 def run(*command, cwd=None, **env):
     subprocess.run(command, check=True, cwd=cwd, env={**os.environ, "COPYFILE_DISABLE": "1", **env})
+
+
+def photo_python(app, engine):
+    """A copy of the engine's Python that may run the machine code Mitsuba writes for itself, for photos only.
+
+    The engine's own files stay as FreeCAD signed them, and every other worker keeps using those.
+    """
+    copy = app / "Contents/Resources/photo-python"
+    shutil.copyfile(engine / "bin/python", copy)
+    copy.chmod(0o755)
+    run("/usr/bin/codesign", "--force", "--options", "runtime", "--entitlements",
+        "desktop/packaging/macos-photo.entitlements", "-s", "-", copy)
 
 
 def seal(app):
@@ -60,6 +73,10 @@ def package(platform, source, destination, *, allow_dirty=False, full_engine=Fal
                                binary=[source])
                     if not full_engine:
                         slim_package.slim_package(stage, contents)
+                    photo_python(app, contents)
+                    if full_engine:                     # FreeCAD signs some files through attributes, which must stay
+                        run("/usr/bin/codesign", "--force", "--sign", "-", app)
+                    else:
                         seal(app)
                 (stage / "Applications").symlink_to("/Applications")
                 run("hdiutil", "create", "-quiet", "-volname", "FormaMill Portable", "-srcfolder", stage,

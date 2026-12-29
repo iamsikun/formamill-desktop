@@ -1,7 +1,9 @@
 """Platform-independent checks for the portable desktop and its layout worker."""
 import ast
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from zipfile import ZipFile
@@ -94,3 +96,27 @@ def test_diagnostic_allows_win10_x64_without_relaxing_release_gate():
               "windows_before": snapshot(19045), "windows_after": snapshot(19045)}
     with pytest.raises(AssertionError):
         verify_windows_isolation(None, None, report)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Mac worker is a shell script")
+def test_only_photos_use_the_python_that_may_run_generated_code(tmp_path):
+    shutil.copy(ROOT / "desktop/packaging/macos-worker", tmp_path / "worker")
+    for path, name in (("photo-python", "photo"), ("engine/bin/python", "engine")):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(f"#!/bin/sh\necho {name}\n")
+        (tmp_path / path).chmod(0o755)
+
+    def used(*args):
+        return subprocess.run(["bash", tmp_path / "worker", *args], capture_output=True, text=True, check=True,
+                              env={**os.environ, "FORMAMILL_RUNTIME": str(tmp_path / "engine")}).stdout.strip()
+
+    assert used("-m", "formamill.render.share", "x") == used("-m", "formamill.render") == "photo"
+    assert used("-m", "formamill.job") == used("start_agent_mcp.py") == used() == "engine"
+    (tmp_path / "photo-python").unlink()                # a development build has no copy
+    assert used("-m", "formamill.render.share") == "engine"
+
+
+def test_the_mac_app_asks_for_the_system_its_numpy_was_built_for():
+    from tools.stage_render_runtime import MACOS
+    script = (ROOT / "tools/package_desktop.sh").read_text(encoding="utf-8")
+    assert f"<key>LSMinimumSystemVersion</key><string>{MACOS}</string>" in script

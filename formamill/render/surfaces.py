@@ -2,15 +2,19 @@
 must not import the photo renderer."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
+
+from ..libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
 
 import numpy as np
 
 from ..domain import DesignError
 from . import slot
-from .palette import BY_SKU, TEXTURES
+from .palette import BY_SKU, TEXTURES, VENEERS
 
 ASSETS = Path(__file__).with_name("assets")
 
@@ -21,6 +25,14 @@ class Surface:
     color: tuple | None = None
     roughness: float | None = None
     grain_scale: float = 1.
+    shade: float = 1.                    # slight tone of one veneered board, photos only
+
+
+def varied(surface, identifier):
+    """No two veneered boards match exactly. The part ID decides, so a photo never flickers between renders."""
+    if surface.name not in VENEERS:
+        return surface
+    return replace(surface, shade=(.95, 1., 1.05)[sha256(b"tone" + identifier.encode()).digest()[0] % 3])
 
 
 def linear(x):

@@ -9,6 +9,8 @@ from ..agent_commands import BOOL, ID, array, check, choices, number, record
 from ..domain import DesignError
 from ..models import FINISH_NAMES, LIGHTS
 
+TONES = ("photo", "true")                # the curves are in tone.py, which needs NumPy
+
 PRESETS = {
     "daylight": {"floor": "planks", "wall": "ivory", "lighting": 65, "decor": True},
     "boutique": {"floor": "parquet", "wall": "taupe", "lighting": 100, "decor": True},
@@ -22,7 +24,7 @@ FINISHES = FINISH_NAMES
 SLOTS = ("fronts", "body", "counter")
 DEFAULTS = {"preset": "daylight", "quality": "standard", "aspect": "16:9",
             "views": ["overview", "elevation", "detail"], "exposure": 0, "lens_mm": 42, "zoom": 100,
-            "key": "left", "light": "noon", "finishes": [], "isolate": False, "product_mask": False}
+            "key": "left", "light": "noon", "tone": "photo", "finishes": [], "isolate": False, "product_mask": False, "facts": False}
 FINISH = record({"target": {**ID, "maxLength": 160,
                              "description": "fronts, body, counter, material SKU, module ID or exact part_id."},
                  "finish": choices(*FINISHES)},
@@ -34,6 +36,8 @@ SCHEMA = record({}, {
     "preset": choices(*PRESETS), "quality": choices(*LONG_EDGE), "aspect": choices(*ASPECTS),
     "views": array(choices(*VIEWS), 1, len(VIEWS)),
     "focus": {**ID, "maxLength": 160, "description": "Frame a module or part ID. The rest of the design stays in view where visible."},
+    "camera": {**ID, "description": "Take the overview from one of the project's saved cameras."},
+    "facts": {**BOOL, "description": "Also label each object and measure the picture: burnt or black areas, product share, clashes."},
     "isolate": {**BOOL, "description": "Show only the focus module or part, hiding other products."},
     "product_mask": {**BOOL, "description": "Also output a grayscale PNG per shot, white for the CAD product, black for background. Use to preserve the product when restyling."},
     "angle": {**number(-65, 65), "description": "Camera angle in degrees from the cabinet front, positive to the right."},
@@ -42,6 +46,7 @@ SCHEMA = record({}, {
     "key": choices("left", "right"), "light": choices(*LIGHTS), "floor": choices("planks", "parquet", "plain", "marble"),
     "wall": choices("white", "ivory", "taupe", "graphite", "sage"),
     "lighting": {**number(0, 150), "description": "Cabinet accent lighting in percent. 0 disables it."},
+    "tone": {**choices(*TONES), "description": "photo looks like a camera. true keeps finish colours exact for comparing samples."},
     "decor": BOOL, "finishes": array(FINISH, 0, 48),
 })
 # The only place a file-backed finish can be chosen is the local desktop/CLI. In particular,
@@ -76,7 +81,10 @@ def finish_targets(compiled):
 
 def _saved_look(options, compiled):
     """The project's saved look sits between the preset and this photo's own settings."""
-    look = (compiled or {}).get("visual", {}).get("look", {})
+    visual = (compiled or {}).get("visual", {})
+    look, own = visual.get("look", {}), visual.get("staging", {}).get("room", {})
+    if own:
+        options = {"floor": own.get("floor", "planks"), "wall": own.get("walls", "ivory"), **options}
     if not look:
         return options
     result = dict(options)
@@ -109,6 +117,11 @@ def settings(options=None, compiled=None, *, local=False):
         if (abs(math.hypot(*back) - 1) > 1e-5 or abs(math.hypot(*up) - 1) > 1e-5
                 or abs(sum(x * y for x, y in zip(back, up))) > 1e-5):
             raise DesignError("Invalid canvas orientation.")
+    if "camera" in result:
+        if "canvas_view" in result or "overview" not in result["views"]:
+            raise DesignError("Use a saved camera for the overview shot only.")
+        if compiled is not None and result["camera"] not in compiled.get("visual", {}).get("staging", {}).get("cameras", {}):
+            raise DesignError(f"This project has no camera called {result['camera']}.")
     if result["isolate"] and "focus" not in result:
         raise DesignError("Choose a focus to photograph in isolation.")
     if "aisle" in result["views"] and "focus" in result:
@@ -169,6 +182,8 @@ def describe(recipe, zh=False):
     rows.append(f"{r['lens_mm']} mm · {r['zoom']}% · {r['exposure']:+g} EV")
     if r["isolate"]:
         rows.append("仅拍所选" if zh else "Isolate selection")
+    if r["tone"] == "true":
+        rows.append("真实色彩" if zh else "True colour")
     if r["product_mask"]:
         rows.append("附带产品蒙版" if zh else "Include product masks")
     for f in r["finishes"]:

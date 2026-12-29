@@ -10,4 +10,8 @@ site="$here/site"
 export PYTHONPATH="$site:$here/root"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONNOUSERSITE=1
-exec "$FORMAMILL_RUNTIME/bin/python" "$@"
+python="$FORMAMILL_RUNTIME/bin/python"
+# The renderer writes a little machine code for itself, which macOS forbids FreeCAD's own Python. Only photos get
+# the copy that is allowed to (tools/package_portable.py).
+case "${2:-}" in formamill.render*) [ ! -x "$here/photo-python" ] || python="$here/photo-python" ;; esac
+exec "$python" "$@"

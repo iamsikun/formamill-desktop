@@ -209,6 +209,7 @@ class StartPage(Qt.QWidget):
         if s._assistant_config() is not None:
             menu.addAction(ui_text("start.new.draft")).triggered.connect(lambda: s.guard(self.draft))
         menu.addAction(ui_text("start.new.skp")).triggered.connect(lambda: s.guard(s.actions.import_reference))
+        menu.addAction(ui_text("start.new.skp_photos")).triggered.connect(lambda: s.guard(s.actions.skp_photos))
         menu.addAction(ui_text("start.new.dxf")).triggered.connect(lambda: s.guard(s.actions.import_dxf))
         menu.addAction(ui_text("start.new.skp_panels")).triggered.connect(lambda: s.guard(s.actions.skp_panels))
         # Room templates need the catalogue of W9; the entry stays hidden until it exists (no disabled promises).

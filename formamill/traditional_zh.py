@@ -6,6 +6,7 @@ TRADITIONAL = {
     "PHP 预算": "PHP 預算",
     "SYN_BOX 示例": "SYN_BOX 示範",
     "SketchUp 参考": "SketchUp 參考",
+    "拍摄 SketchUp 文件": "拍攝 SketchUp 檔案",
     "SketchUp 参考（不计入 BOM）": "SketchUp 參考（不計入 BOM）",
     "X 最大侧": "X 最大側",
     "X 最小侧": "X 最小側",

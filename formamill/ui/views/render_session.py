@@ -131,7 +131,7 @@ class RenderSession:
         self.status.setToolTip(str(self.saved))
 
     def _lock(self, locked):
-        for control in (self.tabs, self.toggle, self.styles, self.quick, self.quick.shots,
+        for control in (self.tabs, self.toggle, self.styles, self.explore, self.quick, self.quick.shots,
                         self.save_final, *self.presets.buttons()):
             control.setDisabled(locked)
 

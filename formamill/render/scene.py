@@ -9,21 +9,27 @@ import mitsuba as mi
 import numpy as np
 
 from .materials import Materials, Surface, finish, named, rgb, texture_uv
-from .palette import LAMPS, TEXTURES, TIMES
+from .device import on_gpu
+from .palette import FABRICS, LAMPS, SETS, TEXTURES, TIMES
+from . import room, slot
 from .solids import board_mesh, mesh, rounded_box
-from .surfaces import model_uv
+from .surfaces import model_uv, varied
 
 
 class Scene:
-    def __init__(self, layout, recipe, compiled, artwork=None, sample=None):
+    def __init__(self, layout, recipe, compiled, artwork=None, sample=None, *, without=()):
         self.layout, self.recipe = layout, recipe
-        self.materials = Materials(artwork, sample, recipe.get("sample_width_mm"))
+        self.tags = {}                   # which part each triangle array belongs to
+        self.materials = Materials(artwork, sample, recipe.get("sample_width_mm"),
+                                   relief=on_gpu() or recipe["quality"] == "print")
         self.groups = defaultdict(list)
         self.lights = {}
         self.roles = {}
         self.planes = {}
         self.ceiling = {}
         self.trusses = []
+        self.walls = {}                  # the project's own room, one entry per wall
+        self.closed = False              # a tour also needs the wall behind the photographer
         self.loft = (recipe["preset"] == "loft" and recipe["decor"] and
                      layout.span[0] >= 1.65 and layout.span[2] > 1.6)
         self.ceiling_height = layout.span[2] + (1.2 if self.loft else .255)
@@ -33,18 +39,23 @@ class Scene:
         ops = {o["operation_id"]: o for o in compiled["operations"]}
         overrides = {o["target"]: o for o in recipe["finishes"]}
         for row in layout.rows:
-            surface = finish(row, compiled.get("visual_materials", {}), overrides)
+            if slot(row) in without:
+                continue
+            surface = varied(finish(row, compiled.get("visual_materials", {}), overrides), row["part_id"])
             pos, normals, uv = board_mesh(row, ops)
             self.finishes[row["part_id"]] = surface.name
             self.groups[surface].append((pos @ layout.axes.T - layout.origin, normals @ layout.axes.T,
                                          texture_uv(surface, uv, row["part_id"], self.materials.sample_size)))
+            self.tags[id(self.groups[surface][-1][0])] = row["part_id"]
         self.items = []
         self.lamps = []
         self.visual = compiled.get("visual") or {}
         shown = {r["module_id"] for r in layout.rows}
-        for _, shapes in self._placed(lambda row: row["part"] != "item" and row["module_id"] in shown):
+        for row, shapes in self._placed(lambda row: row["part"] != "item" and row["module_id"] in shown
+                                        and not (row["part"] == "handle" and "fronts" in without)):
             for surface, element in shapes:
                 self.groups[surface].append(element)
+                self.tags[id(element[0])] = row["module_id"]
         # Product-only pass uses these very same triangles, before the removable set is built.
         self.product = [p for shapes in self.groups.values() for p, n, uv in shapes]
 
@@ -60,7 +71,7 @@ class Scene:
             out = []
             for name, pos, normal, local in shapes:
                 surface = named(name)
-                uv = model_uv(local) if surface.name in TEXTURES else np.zeros((len(pos), 2))
+                uv = model_uv(local) if surface.name in TEXTURES or surface.name in FABRICS else np.zeros((len(pos), 2))
                 out.append((surface, (pos / 1000 @ axes - self.layout.origin, normal @ axes,
                                       texture_uv(surface, uv, row["id"]))))
             result.append((row, out))
@@ -76,6 +87,7 @@ class Scene:
             self.items.append(row["id"])
             for surface, element in shapes:
                 self.groups[surface].append(element)
+                self.tags[id(element[0])] = row["id"]
                 self.props.append(element[0])
             if drop := LAMPS.get(row["model"]):
                 self.lamps.append((low, high, drop))
@@ -102,9 +114,11 @@ class Scene:
         self.trusses.append(((pos - size / 2) @ axes + np.mean([a, b], axis=0), n @ axes,
                              texture_uv(Surface("beam"), uv, str(a))))
 
-    def plane(self, name, z, extent, *, down=False):
+    def plane(self, name, z, extent, *, down=False, box=None):
         # No visible slab cross-section in orthographic elevations.
         xy = np.array([[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) * extent
+        if box:                          # left, right, front, back
+            xy = np.clip(xy, [box[0], box[2]], [box[1], box[3]])
         if down:
             xy = xy[::-1]
         surface = Surface(name)
@@ -127,10 +141,14 @@ class Scene:
             spec["bsdf"] = {"type": "null"}
         self.lights[f"area{len(self.lights)}"] = spec
 
-    def _shape(self, key, surface, elements):
+    def _shape(self, key, surface, elements, flat=False):
         pos, normal, uv = (np.ascontiguousarray(np.vstack(data), dtype=np.float32) for data in zip(*elements))
-        shape = mi.Mesh(key, len(pos), len(pos) // 3, has_vertex_normals=True, has_vertex_texcoords=True)
-        shape.set_bsdf(self.materials.bsdf(surface))
+        props = mi.Properties()
+        if flat:                         # the colour as light, for the processor's denoiser guide
+            props["mesh_emitter"] = mi.load_dict({"type": "area", "radiance": self.materials.paint(surface)[0]})
+        else:
+            props["mesh_bsdf"] = self.materials.bsdf(surface)
+        shape = mi.Mesh(key, len(pos), len(pos) // 3, has_vertex_normals=True, has_vertex_texcoords=True, props=props)
         params = mi.traverse(shape)
         params["vertex_positions"] = pos.ravel()
         params["vertex_normals"] = normal.ravel()
@@ -147,14 +165,61 @@ class Scene:
         self.horizontal = {k: self._shape(k, surface, [element]) for k, (surface, element) in self.planes.items()}
         if self.trusses:
             self.ceiling["timber"] = self._shape("timber", Surface("beam"), self.trusses)
+        self.standing = {wall: {f"{wall}{i}": self._shape(f"{wall}{i}", surface, elements)
+                                for i, (surface, elements) in enumerate(groups.items())} for wall, groups in self.walls.items()}
 
-    def for_camera(self, mode):
-        objects = self.objects.copy()
+    def for_camera(self, mode, lit=None, open_walls=()):
+        """``lit`` limits the scene to some light groups: daylight, ceiling, cabinet or lamps."""
+        group = {"accent": "cabinet", "lamps": "lamps"}
+        objects = {k: v for k, v in self.objects.items()
+                   if lit is None or k not in self.lights or group.get(self.roles.get(k), "daylight") in lit}
+        for wall, shapes in self.standing.items():
+            if wall not in open_walls:
+                objects.update(shapes)
         if mode != "elevation":
             objects["floor"] = self.horizontal["floor"]
         if mode == "interior" and "ceiling" in self.horizontal:
-            objects.update(ceiling=self.horizontal["ceiling"], **self.ceiling)
+            objects.update(ceiling=self.horizontal["ceiling"], **{
+                k: v for k, v in self.ceiling.items() if lit is None or k == "timber" or "ceiling" in lit})
         return mi.load_dict(objects)
+
+    def light_groups(self, mode):
+        roles = {self.roles.get(k) for k in self.lights}
+        return ["daylight", *(["ceiling"] if mode == "interior" and any(k != "timber" for k in self.ceiling) else []),
+                *(["cabinet"] if "accent" in roles else []), *(["lamps"] if "lamps" in roles else [])]
+
+    def tagged(self, shape_id):
+        """(triangle ends, part per element) for a shape made in ``build``."""
+        elements = list(self.groups.values())[int(shape_id.removeprefix("surface"))]
+        return np.cumsum([len(e[0]) // 3 for e in elements]), [self.tags.get(id(e[0]), "") for e in elements]
+
+    def identify(self, scene, eye):
+        """An object number per pixel, and {number: the part or item it is}. 0 is the set."""
+        from .device import identify
+        shape, prim = identify(scene, eye)
+        result, numbers = np.zeros(shape.shape, dtype=np.uint16), {}
+        for index, found in enumerate(scene.shapes()):
+            if not found.id().startswith("surface") or not (here := shape == index).any():
+                continue
+            ends, parts = self.tagged(found.id())
+            which = np.clip(np.searchsorted(ends, prim[here], side="right"), 0, len(parts) - 1)
+            result[here] = np.array([numbers.setdefault(p, len(numbers) + 1) if p else 0 for p in parts])[which]
+        return result, {n: p for p, n in numbers.items()}
+
+    def flat_scene(self, mode, open_walls=()):
+        """What the camera sees as plain colours. Panes are left out, so the guide shows what is behind them."""
+        groups = {f"flat{i}": (surface, elements) for i, (surface, elements) in enumerate(self.groups.items())}
+        for wall, own in self.walls.items():
+            if wall not in open_walls:
+                groups.update({f"{wall}{i}": pair for i, pair in enumerate(own.items())})
+        if mode != "elevation":
+            groups["floor"] = self.planes["floor"][0], [self.planes["floor"][1]]
+        if mode == "interior" and "ceiling" in self.planes:
+            groups["ceiling"] = self.planes["ceiling"][0], [self.planes["ceiling"][1]]
+            if self.trusses:
+                groups["timber"] = Surface("beam"), self.trusses
+        return mi.load_dict({"type": "scene", **{k: self._shape(k, surface, elements, True)
+                                                 for k, (surface, elements) in groups.items() if surface.name != "glass"}})
 
     def mask_scene(self, with_props=False):
         shapes = self.product + self.props if with_props else self.product
@@ -173,7 +238,7 @@ def time_of_day(scene):
     if light not in TIMES:
         return
     key, sky, outside, lamps = TIMES[light]
-    for name, spec in scene.lights.items():
+    for name, spec in (() if room.of(scene) else list(scene.lights.items())):
         role = scene.roles.get(name)
         if role == "accent":
             continue
@@ -186,6 +251,7 @@ def time_of_day(scene):
             centre[2] = high[2] - drop * (high[2] - low[2])
             width = .5 * min(high[0] - low[0], high[1] - low[1])
             for down in (-1, 1):
+                scene.roles[f"area{len(scene.lights)}"] = "lamps"
                 scene.area(centre + [0, 0, .01 * down], [0, 0, down], (width, width), 24, [1., .66, .38], .5,
                            transparent=True)
     scene.staging.append(f"{light} light")
@@ -231,9 +297,15 @@ def accent_lights(scene):
 
 def stage(scene):
     recipe, layout = scene.recipe, scene.layout
+    if own := room.of(scene):
+        scene.furnish()
+        room.build(scene, own)
+        room.fixtures(scene)
+        accent_lights(scene)
+        time_of_day(scene)
+        return
     w, d, h = layout.span
     span = max(w, h, d, .35)
-    boutique = recipe["preset"] == "boutique"
     studio = recipe["preset"] == "studio"
     side = -1 if recipe["key"] == "left" else 1
     # The set stays outside model bounds. Key and fill are broad, off-camera diffusers.
@@ -274,13 +346,14 @@ def stage(scene):
                     "emitter": {"type": "area", "radiance": rgb([74., 53., 35.]), "sampling_weight": .6}}
             scene.staging.append("ceiling downlights")
     # A broad side window, a weaker cool bounce card and an ambient sky.
-    warm = [1., .85, .70] if boutique else [1., .965, .924]
+    look = SETS[recipe["preset"]]
+    warm = list(look["warm"])
     scene.area([side * span * 1.1, -.65 * span, .72 * h + .13 * span],
-               [-side, .7, -.32], (span * .73, span * 1.04), 5.8 if boutique else 8.3, warm, 5., transparent=True)
+               [-side, .7, -.32], (span * .73, span * 1.04), look["key"], warm, 5., transparent=True)
     scene.area([-side * span * 1.3, -.78 * span, .62 * h],
                [side, .7, -.25], (span * 1.2, span * .8), 1.68, [.83, .92, 1.], 2., transparent=True)
-    scene.lights["sky"] = {"type": "constant", "radiance": rgb([.29, .32, .36] if not boutique
-                                                               else [.105, .115, .138]), "sampling_weight": 2.}
+    scene.lights["sky"] = {"type": "constant", "radiance": rgb(list(look["sky"])), "sampling_weight": 2.}
     scene.roles[f"area{len(scene.lights) - 3}"] = "key"
+    room.fixtures(scene)
     accent_lights(scene)
     time_of_day(scene)

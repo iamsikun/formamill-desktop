@@ -383,7 +383,7 @@ def test_short_photo_requests_do_not_silently_ignore_other_instructions():
 
 
 def test_mac_scalar_uses_raw_film_and_normalizes_nonuniform_weights(monkeypatch):
-    from formamill.render import engine
+    from formamill.render import device
 
     class Film:
         def develop(self, *, raw):
@@ -399,7 +399,7 @@ def test_mac_scalar_uses_raw_film_and_normalizes_nonuniform_weights(monkeypatch)
             assert not develop and scene is sample and sensor is eye and (spp, seed) == (5, 197)
 
     sample, eye = object(), Sensor()
-    monkeypatch.setattr(engine.sys, "platform", "darwin")
-    monkeypatch.setattr(engine.mi, "variant", lambda: "scalar_rgb")
-    result = engine.render_rgb(sample, eye, Integrator(), 5, 197)
+    monkeypatch.setattr(device.sys, "platform", "darwin")
+    monkeypatch.setattr(device.mi, "variant", lambda: "scalar_rgb")
+    result = device.develop(sample, eye, Integrator(), 5, 197)
     np.testing.assert_array_equal(result, [[[1, 2, 3], [0, 0, 0], [2, 4, 6]]])

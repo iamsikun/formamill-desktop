@@ -16,13 +16,15 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtWidgets as Qt
 
-from .agent_credentials import secret_names
 from .agent_service import Journal, Service, ToolError, failure
 from .domain import digest, encode
+from .render.checks import passes
 from .freecad_host import ROOT as PROJECT_ROOT, apply_project, new_document, read_project, render_input, verify_geometry
 from .storage import save
+from .worker import environment
 
 PACKAGE = Path(__file__).resolve().parents[1]
+DRAFTS_KEPT = 5
 
 
 def profile_path():
@@ -252,9 +254,13 @@ class Outputs:
         if action == "render" and compiled["revision"] != binding["revision"]:
             raise ToolError("STALE_DOCUMENT", "The project changed before rendering.")
         exe = self.worker()
+        if action == "look":             # drafts are for looking, not for keeping
+            old = [oid for oid in self._previews if self.tasks[oid]["owner"] == owner and self.tasks[oid]["action"] == "look"]
+            for oid in old[:-DRAFTS_KEPT]:
+                self.release_preview(oid)
         oid = uuid4().hex
         if temporary:
-            if action != "render" or owner != "desktop" or recipe["quality"] != "preview":
+            if recipe["quality"] != "preview" or action != "look" and (action != "render" or owner != "desktop"):
                 raise ToolError("INVALID_INPUT", "Only local previews may use temporary output.")
             directory = TemporaryDirectory(prefix="FormaMill-preview-", ignore_cleanup_errors=True)
             folder = Path(directory.name)
@@ -298,13 +304,7 @@ class Outputs:
             raise
         process = QtCore.QProcess(self.parent)
         process.setWorkingDirectory(str(PACKAGE))
-        env = QtCore.QProcessEnvironment.systemEnvironment()
-        for key in ("PYTHONHOME", "PYTHONPATH", *secret_names(env.keys())):
-            env.remove(key)
-        if site := os.environ.get("FORMAMILL_SITE"):
-            env.insert("PYTHONPATH", site + os.pathsep + str(PACKAGE))
-        env.insert("PYTHONIOENCODING", "utf-8")
-        process.setProcessEnvironment(env)
+        process.setProcessEnvironment(environment())
         process.setProcessChannelMode(QtCore.QProcess.ProcessChannelMode.MergedChannels)
         process.setStandardOutputFile(str(folder / "worker.log"))
         task = self.tasks[oid] = {"owner": owner, "native": doc, "process": process, "operation": oid, **binding,
@@ -312,7 +312,10 @@ class Outputs:
                                   # What the output entry shows: when, which cut-list scope, and where it is kept.
                                   "started_at": time(), "scope": project.get("manufacturing_scope"),
                                   "destination": str(folder)}
-        if action == "render":
+        if action == "look":
+            task["settings"] = recipe
+            task["draft"] = compiled["revision"] != binding["revision"]
+        elif action == "render":
             task["settings"] = recipe
             task["custom_artwork"] = artwork is not None
             task["custom_sample"] = sample is not None
@@ -355,13 +358,16 @@ class Outputs:
                                     expected.append(("-mask.png", "image/png", "mask_sha256"))
                                     if "foreground" in info:
                                         expected.append(("-foreground.png", "image/png", "foreground_sha256"))
+                                if action == "look":
+                                    expected = [("-labels.jpg", "image/jpeg", "labels_sha256")]
+                                    task["facts"], task["passes"] = info["facts"], passes(info["facts"])
                                 for suffix, media, key in expected:
                                     path = output / (view + suffix)
                                     with path.open("rb") as stream:
                                         if file_digest(stream, "sha256").hexdigest() != info[key]:
                                             raise ValueError("Render checksum mismatch.")
                                     files.append((path, media))
-                        if manifest["revision"] != task["revision"]:
+                        if manifest["revision"] != compiled["revision"]:
                             raise ValueError("Output revision mismatch.")
                         if files:
                             output.replace(folder / output.name)

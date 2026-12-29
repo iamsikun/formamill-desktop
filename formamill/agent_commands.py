@@ -4,7 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 import re
 
-from . import models
+from . import models, staging
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
 from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um
 
@@ -75,7 +75,24 @@ VISUAL_COMMANDS = {
                    "finish": choices(*models.FINISH_NAMES, "default")},
                   {"color": {"type": "string", "minLength": 7, "maxLength": 7}, "roughness": number(.05, 1, "number"),
                    "grain_scale": number(.25, 4, "number")}),
+    "SetRoom": ({}, {"unit": UNIT, "width": VALUE, "depth": VALUE, "height": VALUE, "offset": VALUE,
+                     "floor": choices(*staging.FLOORS), "walls": choices(*staging.PAINTS), "openings": array(record(
+                         {"wall": choices(*staging.WALLS), "kind": choices(*staging.OPENINGS), "at": VALUE,
+                          "size": array(VALUE, 2, 2)}, {"sill": VALUE}), 0, 12),
+                     "sun": record({"latitude": number(-66, 66, "number"), "month": number(1, 12), "day": number(1, 31),
+                                    "hour": number(0, 24, "number"), "facing": number(0, 360, "number")}), "remove": BOOL}),
+    "SetLight": ({"id": ID, "kind": choices(*staging.LIGHTS)}, {
+        "position": POINT, "unit": UNIT, "over": ID, "drop": VALUE, "length": VALUE, "count": number(1, 12),
+        "kelvin": number(1800, 8000), "strength": number(1, 400)}),
+    "SetCamera": ({"id": ID}, {"eye": POINT, "look_to": POINT, "look_at": ID, "angle": number(-90, 90), "height": VALUE,
+                               "distance": VALUE, "unit": UNIT, "lens_mm": number(14, 100)}),
+    "SetPlace": ({"camera": ID}, {"name": {"type": "string", "maxLength": 60}, "caption": {"type": "string", "maxLength": 240},
+                                  "stop": number(1, 12)}),
+    "SetTour": ({}, {"title": {"type": "string", "maxLength": 80}, "order": array(ID, 0, 12),
+                     "finishes": array(choices(*staging.SURFACES), 0, 3), "remove": BOOL}),
+    "RemoveStaging": ({"id": ID, "kind": choices("light", "camera", "place")}, {}),
 }
+STAGING = frozenset({"SetRoom", "SetLight", "SetCamera", "SetPlace", "SetTour", "RemoveStaging"})
 COMMANDS = {
     "SetDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
     "AdjustDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
@@ -104,6 +121,7 @@ COMMANDS = {
     "SetEdging": ({**TARGET, "board": ID, "edge": choices("x_min", "x_max", "y_min", "y_max"), **MEASURE}, SCOPE),
     "SetMachining": ({**TARGET, "board": ID, "unit": UNIT, "operations": array(OPERATION, 0, 24)}, SCOPE),
     "SetRequirements": ({"fields": REQUIREMENTS}, {}),
+    "SetRule": ({"id": ID, "rule": choices(*staging.RULES, "none")}, {**MEASURE, "target": ID, "amount": number(1, 10**8, "number")}),
     "SetManufacturingScope": ({"targets": array(ID)}, {}),
     **VISUAL_COMMANDS,
 }
@@ -124,7 +142,7 @@ DESKTOP_SCHEMA = {"anyOf": [*COMMAND_SCHEMA["anyOf"], *(record({"action": choice
                                                           for action, (required, optional) in DESKTOP_COMMANDS.items())]}
 # Keys whose numbers are lengths. Each needs an explicit unit on the same command.
 LENGTH_KEYS = ("value", "width", "depth", "height", "position", "operations", "trim", "kerf",
-               "shapes")
+               "shapes", "offset", "openings", "drop", "length", "eye", "look_to", "distance")
 # Changes that alter what is released for manufacture. Never inferred by a model or
 # accepted from an external client; a local request must name the scope explicitly.
 HIGH_RISK = frozenset({"SetManufacturingScope"})
@@ -396,11 +414,95 @@ def _apply_visual(p, cmd):
         _drop_empty(p, "look")
 
 
+def _drop_place(values, camera):
+    tour = values.get("tour", {})
+    left = [r for r in tour.get("places", []) if r["camera"] != camera]
+    if len(left) == len(tour.get("places", [])):
+        raise DesignError("Choose an existing place.")
+    tour["places"] = left
+    _drop_empty(tour, "places")
+    _drop_empty(values, "tour")
+
+
+def _apply_tour(values, cmd):
+    """The words and order of a customer's tour. Its places are saved cameras."""
+    cameras, tour = values.get("cameras", {}), values.get("tour", {})
+    places = tour.get("places", [])
+    if cmd["action"] == "SetPlace":
+        if cmd["camera"] not in cameras:
+            raise DesignError("Save this camera first, with SetCamera.")
+        row = next((r for r in places if r["camera"] == cmd["camera"]), {"camera": cmd["camera"]})
+        at = places.index(row) if row in places else len(places)
+        rest = [r for r in places if r is not row]
+        row = {**row, **{k: cmd[k].strip() for k in ("name", "caption") if k in cmd}}
+        rest.insert(cmd.get("stop", at + 1) - 1, {k: v for k, v in row.items() if v})
+        tour["places"] = rest
+    elif cmd.get("remove"):
+        tour = {}
+    else:
+        if "order" in cmd:
+            own = {r["camera"]: r for r in places}
+            if len(set(cmd["order"])) != len(cmd["order"]) or set(cmd["order"]) - set(cameras):
+                raise DesignError("Name each saved camera once.")
+            tour["places"] = [own.get(k, {"camera": k}) for k in cmd["order"]]
+        tour.update({k: cmd[k] for k in ("title", "finishes") if k in cmd})
+        for key in ("title", "finishes", "places"):
+            _drop_empty(tour, key)
+    values["tour"] = tour
+    _drop_empty(values, "tour")
+
+
+def _apply_staging(p, cmd):
+    action, unit = cmd["action"], cmd.get("unit")
+    values = p.setdefault("staging", {})
+
+    def lengths(*keys):
+        return {k: um(cmd[k], unit) for k in keys if k in cmd}
+
+    if action == "SetRoom":
+        if cmd.get("remove"):
+            values.pop("room", None)
+        else:
+            room = values.setdefault("room", {"width": 5_000_000, "depth": 4_200_000, "height": 2_700_000})
+            room.update(lengths("width", "depth", "height", "offset"), **{k: cmd[k] for k in ("floor", "walls", "sun") if k in cmd})
+            if "openings" in cmd:
+                room["openings"] = [{**row, "at": um(row["at"], unit), "size": [um(v, unit) for v in row["size"]],
+                                     **({"sill": um(row["sill"], unit)} if "sill" in row else {})} for row in cmd["openings"]]
+    elif action == "SetLight":
+        row = {k: cmd[k] for k in ("kind", "over", "count", "kelvin", "strength") if k in cmd} | lengths("drop", "length")
+        if "position" in cmd:
+            row["at"] = _point(cmd["position"], unit)
+        values.setdefault("lights", {})[cmd["id"]] = row
+    elif action == "SetCamera":
+        row = {k: cmd[k] for k in ("look_at", "angle", "lens_mm") if k in cmd} | lengths("height", "distance")
+        for key, name in (("eye", "eye"), ("look_to", "target")):
+            if key in cmd:
+                row[name] = _point(cmd[key], unit)
+        values.setdefault("cameras", {})[cmd["id"]] = row
+    elif action in ("SetPlace", "SetTour"):
+        _apply_tour(values, cmd)
+    elif cmd["kind"] == "place":
+        _drop_place(values, cmd["id"])
+    else:
+        rows = values.get(cmd["kind"] + "s", {})
+        if cmd["id"] not in rows:
+            raise DesignError(f"Choose an existing {cmd['kind']}.")
+        del rows[cmd["id"]]
+        if cmd["kind"] == "camera" and any(r["camera"] == cmd["id"] for r in values.get("tour", {}).get("places", [])):
+            _drop_place(values, cmd["id"])
+    known = {*p["instances"], *p.get("decor", {})}
+    for key in ("over", "look_at"):
+        if key in cmd and cmd[key].split("/")[0] not in known:
+            raise DesignError(f"{cmd[key]} is not a cabinet, board or item in this design.")
+    _drop_empty(values, "lights", "cameras")
+    _drop_empty(p, "staging")
+
+
 def _apply(p, cmd, facts):
     action = cmd["action"]
     if action in VISUAL_COMMANDS or action == "ImportModel":
         try:
-            _apply_visual(p, cmd)
+            (_apply_staging if action in STAGING else _apply_visual)(p, cmd)
         except models.ModelError as exc:
             raise DesignError(str(exc)) from exc
         return
@@ -422,6 +524,20 @@ def _apply(p, cmd, facts):
         values.update(p.get("requirements", {}).get("fields", {}))
         values.update(cmd["fields"])
         p["requirements"] = {"status": "draft", "fields": validate_brief(values)}
+        return
+    if action == "SetRule":
+        rules = p.setdefault("limits", {})
+        if cmd["rule"] == "none":
+            rules.pop(cmd["id"], None)
+        elif cmd["rule"] == "max_budget":
+            if "amount" not in cmd:
+                raise DesignError("Give the budget as an amount.")
+            rules[cmd["id"]] = {"rule": "max_budget", "value": round(cmd["amount"] * 1000)}
+        else:
+            if "value" not in cmd:
+                raise DesignError("Give the length and its unit.")
+            rules[cmd["id"]] = {"rule": cmd["rule"], "value": um(cmd["value"], unit), **({"target": iid} if iid else {})}
+        _drop_empty(p, "limits")
         return
     if action == "SetManufacturingScope":
         p["manufacturing_scope"] = ids

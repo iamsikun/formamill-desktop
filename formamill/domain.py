@@ -9,7 +9,7 @@ from itertools import combinations
 import re
 from uuid import uuid4
 
-from . import geometry, joinery, models
+from . import geometry, joinery, models, staging
 from .rules import effective_rules, hinge_count
 
 AXIS_X = (1, 0, 0)
@@ -892,15 +892,19 @@ def compile_project(p):
         **({"stock_profile": p["stock_profile"]} if "stock_profile" in p else {}),
         **({"joinery": joinery_rules, "joints": joints} if joinery_rules is not None else {}),
     })
-    return {"schema_version": 1, "unit": "um", "project_id": p["id"], "revision": digest(p),
-            "compiler_version": COMPILER_VERSION, "manufacturing_digest": production_identity,
-            "visual_materials": p.get("visual_materials", {}),
-            "rules_version": p["rules_version"], "rules_digest": rules_digest, "rules": rules,
-            "classification": p["classification"], "classified_items": classified,
-            "completeness": _completeness_summary(parts),
-            "production_eligible": False, "parts": parts, "operations": operations, "purchasing": purchasing,
-            "issues": issues, **({"visual": visual} if visual else {}),
-            **({"joinery_rules": joinery_rules, "joints": joints} if joinery_rules is not None else {})}
+    compiled = {"schema_version": 1, "unit": "um", "project_id": p["id"], "revision": digest(p),
+                "compiler_version": COMPILER_VERSION, "manufacturing_digest": production_identity,
+                "visual_materials": p.get("visual_materials", {}),
+                "rules_version": p["rules_version"], "rules_digest": rules_digest, "rules": rules,
+                "classification": p["classification"], "classified_items": classified,
+                "completeness": _completeness_summary(parts),
+                "production_eligible": False, "parts": parts, "operations": operations, "purchasing": purchasing,
+                "issues": issues, **({"visual": visual} if visual else {}),
+                **({"joinery_rules": joinery_rules, "joints": joints} if joinery_rules is not None else {})}
+    if p.get("limits"):
+        # Added last, so a rule never changes the cut list or its digest.
+        compiled["issues"] = [*issues, *staging.broken_rules(p, compiled)]
+    return compiled
 
 
 def _classified_items(p):

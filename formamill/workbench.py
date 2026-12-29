@@ -44,6 +44,7 @@ EDGES = dict(x_min="X 最小侧", x_max="X 最大侧", y_min="Y 最小侧", y_ma
 OPERATIONS = dict(blind_hole="盲孔", through_hole="通孔", straight_groove="直槽",
                   rectangular_opening="矩形开口", round_opening="圆形开口", side_hole="侧孔")
 ISSUES = {
+    "PROJECT_RULE_BROKEN": "违反本工程设定的限制",
     "HARDWARE_MODEL_UNCONFIRMED": "五金型号待确认",
     "PLUMBING_CLEARANCE_MISSING": "缺少管线避让",
     "DOOR_SWING_CLEARANCE": "门板开启空间待检查",
@@ -271,6 +272,7 @@ class Actions:
             ("Import", "Open SKP reference", "打开 SKP 参考", self.import_reference),
             ("ImportDXF", "Import one DXF panel", "导入 DXF 单板", self.import_dxf),
             ("SketchUpPanels", "Select panels from SKP", "从 SKP 选取板件", self.skp_panels),
+            ("SketchUpPhotos", "Photograph SketchUp file", "拍摄 SketchUp 文件", self.skp_photos),
             ("Insert", "Insert cabinet or board", "插入柜体或板件", self.insert),
             ("Edit", "Edit selected cabinet", "编辑所选柜体", self.edit),
             ("Operations", "Edit selected board operations", "编辑所选板件加工", self.operations),
@@ -1017,6 +1019,13 @@ class Actions:
 
         self._process(self._worker(), ["-m", "formamill.skp_panels", str(path), str(target)],
                       temp=temp, success=review)
+
+    def skp_photos(self):
+        path = _file(local("Photograph SketchUp file", "拍摄 SketchUp 文件"), "SketchUp (*.skp *.SKP)")
+        if path:
+            from .agent_desktop import profile_path
+            from .ui.views.skp_photos import show_skp_photos
+            show_skp_photos(main_window(), self._worker(), path, profile_path() / "sketchup-cache")
 
     def import_reference(self):
         path = _file(local("Open SKP reference", "打开 SKP 参考"), "SketchUp (*.skp)")

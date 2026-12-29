@@ -10,6 +10,7 @@ import csv
 from hashlib import file_digest
 import importlib.metadata
 import json
+import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -18,8 +19,8 @@ from tempfile import TemporaryDirectory
 VERSIONS = {"mitsuba": "3.9.1", "drjit": "1.5.0", "manifold3d": "3.5.5", "pyoidn": "2.5.1.0"}
 # Include defaults created internally by Mitsuba as well as the BSDFs, cameras and integrators we request.
 PLUGINS = frozenset("""
-    aov area bitmap box constant d65 dielectric diffuse disk gaussian hdrfilm independent
-    merge null orthographic path perspective principled rawconstant rectangle srgb thindielectric uniform
+    aov area bitmap box bumpmap constant d65 dielectric diffuse directional disk envmap gaussian hdrfilm independent
+    mask merge null orthographic path perspective principled rawconstant rectangle regular sphere spot srgb thindielectric twosided uniform
 """.split())
 # OIDN handles CPU arrays only. CUDA tracing and denoising both use Mitsuba/OptiX.
 OIDN = {"OpenImageDenoise.dll", "OpenImageDenoise_core.dll", "OpenImageDenoise_device_cpu.dll",
@@ -27,6 +28,7 @@ OIDN = {"OpenImageDenoise.dll", "OpenImageDenoise_core.dll", "OpenImageDenoise_d
         "libOpenImageDenoise.dylib", "libOpenImageDenoise_core.2.5.1.dylib",
         "libOpenImageDenoise_device_cpu.2.5.1.dylib", "libtbb.12.dylib"}
 VARIANTS = {"mitsuba_alias", "mitsuba_ext", "scalar_rgb", "cuda_ad_rgb", "metal_ad_rgb"}
+MACOS = "14.0"                                           # also LSMinimumSystemVersion in package_desktop.sh
 PLATFORMS = {"windows": "x86_64-pc-windows-msvc", "macos": "aarch64-apple-darwin"}
 REQUIRED = {
     "windows": {"mitsuba/plugins/path.dll", "mitsuba/plugins/aov.dll", "mitsuba/plugins/merge.dll", "mitsuba/embree3.dll",
@@ -107,7 +109,10 @@ def install(requirements, stage, platform, base):
     with TemporaryDirectory(prefix="formamill-wheels-") as name:
         source = Path(name)
         subprocess.run(["uv", "pip", "install", "--target", str(source), "--python-version", "3.11",
-                        "--python-platform", PLATFORMS[platform], "-r", str(requirements)], check=True)
+                        "--python-platform", PLATFORMS[platform], "-r", str(requirements)], check=True,
+                       # From macOS 14, NumPy uses Apple's own library. Its build for older systems multiplies single
+                       # precision numbers wrongly on recent Apple chips, without any error.
+                       env={**os.environ, "MACOSX_DEPLOYMENT_TARGET": MACOS})
         result = stage_runtime(source, base / "site", platform)
     metadata = stage / "metadata"
     metadata.mkdir(exist_ok=True)

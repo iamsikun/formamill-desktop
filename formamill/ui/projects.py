@@ -27,6 +27,7 @@ add({
     "start.new.draft": ("Draft from notes or photos…", "从笔记或照片起草…", "從筆記或照片起草…"),
     "start.new.skp": ("Open SketchUp reference…", "打开 SketchUp 参考…", "開啟 SketchUp 參考…"),
     "start.new.dxf": ("Import one DXF panel…", "导入 DXF 单板…", "匯入 DXF 單板…"),
+    "start.new.skp_photos": ("Photograph SketchUp file…", "拍摄 SketchUp 文件…", "拍攝 SketchUp 檔案…"),
     "start.new.skp_panels": ("Select panels from SKP…", "从 SKP 选取板件…", "從 SKP 選取板件…"),
     "start.new.title": ("New project", "新建工程", "新建工程"),
     "start.sample.hint": ("A five-part cabinet to learn on", "用于学习的五件板示例柜", "用於學習的五件板範例櫃"),

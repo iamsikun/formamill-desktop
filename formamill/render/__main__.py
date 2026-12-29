@@ -22,7 +22,7 @@ def main(argv=None):
     p.add_argument("--views", nargs="+", choices=VIEWS)
     p.add_argument("--quality", choices=LONG_EDGE)
     p.add_argument("--aspect", choices=ASPECTS)
-    p.add_argument("--device", choices=("auto", "cpu", "cuda"), default=os.environ.get("FORMAMILL_RENDER_DEVICE", "auto"))
+    p.add_argument("--device", choices=("auto", "cpu", "cuda", "metal"), default=os.environ.get("FORMAMILL_RENDER_DEVICE", "auto"))
     p.add_argument("--artwork", type=Path, help="Local JPEG or PNG gallery print (never a remote URL)")
     p.add_argument("--sample", type=Path, help="Local JPEG or PNG for the sample finish")
     args = p.parse_args(argv)
