@@ -19,17 +19,20 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
-from .agent_bridge import BridgeClient, failure
+from .agent_bridge import MAX_REQUEST, BridgeClient, failure
 
 
 INSTRUCTIONS = (
-    "Work on the live document through FormaMill tools. Read the project and selection first. "
-    "Use explicit document IDs and the latest revision and edit sequence. Preview all edits, show "
-    "their field changes and issues, and wait for approval in the FormaMill Design Assistant. "
+    "Work on the live document through FormaMill tools. Read the project and selection first, or ask "
+    "for a new project with create_project. "
+    "Use explicit document IDs and the latest revision and edit sequence. Put related edits in one "
+    "preview, up to a whole room, so the user reviews one change. Preview all edits, show "
+    "their field changes and issues, and wait for approval in FormaMill. "
     "A statement in chat does not grant approval. After applying a preview, read the project back. "
     "If the outcome is uncertain, check operation status before retrying."
 )
-ARTIFACT_URI = re.compile(r"formamill://artifact/([A-Za-z0-9_-]{1,96})/([0-9]{1,16})")
+ARTIFACT_URI = re.compile(r"formamill://artifact/([A-Za-z0-9_-]{1,96})(?:/([0-9]{1,16}))?")
+INLINE_BASE64 = 64 * 1024            # longer file bytes stay out of a model's text context
 PREVIEW_CARD_URI = "ui://formamill/preview-v1.html"
 PREVIEW_CARD = Path(__file__).resolve().parents[1] / "desktop" / "connectors" / "ui" / "preview.html"
 
@@ -83,14 +86,14 @@ def _tool_result(result, tool=None):
             if not raw.startswith(magic):
                 continue
             image = types.ImageContent(data=encoded, mimeType=mime)
-            # Models on text-only clients still see the revision and other fields.
-            text_data = {**data, key: {k: v for k, v in payload.items() if k != "data"}}
-            if key == "image" and text_data.get("base64") == encoded:
-                # Structured clients still get the exact artifact chunk. Do not also put the
-                # JPEG/PNG bytes in the assistant's text context alongside the image.
-                del text_data["base64"]
-            text_result = {**result, "data": text_data}
+            # The image block carries the exact bytes. Text and structured results keep every other field, so a
+            # full-size picture is sent once and never fills a model's context as base64.
+            data = {k: v for k, v in data.items() if k != "base64" or v != encoded}
+            data[key] = {k: v for k, v in payload.items() if k != "data"}
+            result = text_result = {**result, "data": data}
             break
+        if len(data.get("base64") or "") > INLINE_BASE64:
+            text_result = {**result, "data": {k: v for k, v in data.items() if k != "base64"}}
     content = [types.TextContent(text=json.dumps(text_result, ensure_ascii=False, allow_nan=False))]
     if image is not None:
         content.append(image)
@@ -99,7 +102,7 @@ def _tool_result(result, tool=None):
         uri = f"formamill://artifact/{data.get('artifact')}/{next_offset}"
         if type(next_offset) is int and ARTIFACT_URI.fullmatch(uri):
             content.append(types.ResourceLink(
-                name=f"Next artifact chunk at byte {next_offset}", uri=uri,
+                name=f"Artifact from byte {next_offset}", uri=uri,
                 mimeType="application/octet-stream",
             ))
     return types.CallToolResult(content=content, structuredContent=result, isError=not result["ok"])
@@ -137,8 +140,13 @@ def make_server(tools, invoke):
         resources = []
         if "read_artifact" in await names():
             resources.append(types.ResourceTemplate(
-                name="FormaMill artifact chunk", uriTemplate="formamill://artifact/{artifact}/{offset}",
-                description="Read up to 64 KiB from an authorized artifact. Start at offset 0.",
+                name="FormaMill artifact", uriTemplate="formamill://artifact/{artifact}",
+                description="Read an authorized artifact, up to 4 MiB in one read.",
+                mimeType="application/octet-stream",
+            ))
+            resources.append(types.ResourceTemplate(
+                name="FormaMill artifact from an offset", uriTemplate="formamill://artifact/{artifact}/{offset}",
+                description="Continue an artifact larger than one read at its next offset.",
                 mimeType="application/octet-stream",
             ))
         return types.ListResourceTemplatesResult(resourceTemplates=resources)
@@ -154,7 +162,7 @@ def make_server(tools, invoke):
         match = ARTIFACT_URI.fullmatch(uri)
         if match is None or "read_artifact" not in await names():
             raise MCPError(-32002, "FormaMill artifact resource is unavailable")
-        artifact, offset = match.group(1), int(match.group(2))
+        artifact, offset = match.group(1), int(match.group(2) or 0)
         result = await _call(invoke, "read_artifact", {"artifact": artifact, "offset": offset})
         if not result["ok"]:
             raise MCPError(-32002, "FormaMill artifact resource is unavailable")
@@ -167,7 +175,7 @@ def make_server(tools, invoke):
         )])
 
     server = Server(
-        "FormaMill", version="1.0.0", title="FormaMill Design Assistant", instructions=INSTRUCTIONS,
+        "FormaMill", version="1.0.0", title="FormaMill", instructions=INSTRUCTIONS,
         on_list_tools=list_tools, on_call_tool=call_tool,
         on_list_resources=list_resources, on_list_resource_templates=list_templates, on_read_resource=read_resource,
     )
@@ -201,7 +209,7 @@ def loopback_http_app(server, *, port, token):
         raise ValueError("Set a random FORMAMILL_MCP_HTTP_TOKEN of at least 32 characters, "
                          "for example from `python -c \"import secrets; print(secrets.token_urlsafe(32))\"`.")
     app = server.streamable_http_app(
-        json_response=True, stateless_http=True, max_request_body_size=512 * 1024,
+        json_response=True, stateless_http=True, max_request_body_size=MAX_REQUEST,
     )
     expected_host = f"127.0.0.1:{port}".encode("ascii")
     expected_auth = f"Bearer {token}".encode("ascii")

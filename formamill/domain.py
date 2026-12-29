@@ -32,6 +32,7 @@ EDGE_CLASSES = {"thick", "thin"}
 COMPILER_VERSION = "reference-compiler-2"
 GRAINS = {"none", "x", "y", "vertical", "horizontal"}
 CLASSIFICATIONS = {"make", "purchased", "reference", "unresolved"}
+RAIL = (15_000, 30_000)                  # depth and height of an oval wardrobe tube
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -109,6 +110,81 @@ def add(p, instance_id, shape, origin=(0, 0, 0), **options):
     p["definitions"][instance_id] = shape
 
 
+def bays(d):
+    """Clear openings between the uprights, left to right, as (start, end) from the cabinet's left face."""
+    t = d["thickness"]
+    edges = [t, *(v for x in sorted(d.get("dividers", {}).values()) for v in (x, x + t)), d["width"] - t]
+    return list(zip(edges[::2], edges[1::2]))
+
+
+def zones(d):
+    """(door zone, drawer zone, split) as heights from the floor. Without ``drawer_zone`` both are the whole body."""
+    low, high = d["toe"], d["height"]
+    zone = d.get("drawer_zone")
+    if not zone:
+        return (low, high), (low, high), None
+    split = low + zone["height"] if zone["at"] == "bottom" else high - zone["height"]
+    return ((split, high), (low, split), split) if zone["at"] == "bottom" else ((low, split), (split, high), split)
+
+
+def _need_keys(value, keys, label):
+    if not isinstance(value, dict) or set(value) - set(keys):
+        raise DesignError(f"{label}: use {', '.join(keys)}.")
+
+
+def _validate_interior(d):
+    """Dividers, hanging rails, a drawer bank beside doors, and corner units. All are optional fields, so a design
+    that uses none of them keeps its revision."""
+    w, y, h, t = (d[k] for k in ("width", "depth", "height", "thickness"))
+    corner, zone = d.get("corner"), d.get("drawer_zone")
+    if corner is not None:
+        _need_keys(corner, ("type", "arm", "blind"), "Corner")
+        if corner.get("type") == "L" and set(corner) == {"type", "arm"}:
+            integer(corner["arm"], "Corner leg depth", 2 * t + d["back"] + 1)
+            if min(w, y) - corner["arm"] < 4 * t:
+                raise DesignError("The corner legs are too short. Use a wider and deeper cabinet or a smaller leg depth.")
+            if d["doors"] not in (0, 2) or any(d.get(k) for k in ("drawers", "internal_drawers", "glass", "dividers", "rails")):
+                raise DesignError("An L-shaped corner takes no front or one folding pair of doors (count 2), and shelves.")
+        elif corner.get("type") == "blind" and set(corner) == {"type", "blind"}:
+            integer(corner["blind"], "Blind width", 2 * t + 1, w - 4 * t)
+            if d["doors"] not in (0, 1) or d["drawers"] or d["internal_drawers"]:
+                raise DesignError("A blind corner takes one door, hinged away from the corner, and no drawers.")
+        else:
+            raise DesignError("A corner is type L with arm, or type blind with blind.")
+    if zone is not None:
+        _need_keys(zone, ("height", "at"), "Drawer zone")
+        if zone.get("at") not in ("top", "bottom") or not (d["doors"] and d["drawers"]):
+            raise DesignError("A drawer zone at the top or bottom needs both doors and drawers.")
+        integer(zone.get("height"), "Drawer zone height", 3 * t, h - d["toe"] - 3 * t)
+    dividers = d.get("dividers", {})
+    if not isinstance(dividers, dict) or len(dividers) > 12:
+        raise DesignError("Use up to 12 dividers.")
+    if dividers and (d["internal_drawers"] or d["drawers"] and not d["doors"]):
+        raise DesignError("Drawers run the full width. Remove the dividers, or combine doors and drawers.")
+    at = t
+    for name, x in sorted(dividers.items(), key=lambda item: item[1]):
+        identifier(name)
+        integer(x, "Divider position", at + 1, w - 2 * t - 1)
+        at = x + t
+    rails = d.get("rails", {})
+    if not isinstance(rails, dict) or len(rails) > 12:
+        raise DesignError("Use up to 12 hanging rails.")
+    if rails and d["drawers"] and not d["doors"]:
+        raise DesignError("A drawer bank has no room for a hanging rail.")
+    count = len(dividers) + 1
+    low, high = zones(d)[0]
+    for name, rail in rails.items():
+        identifier(name)
+        _need_keys(rail, ("z", "bay"), "Hanging rail")
+        integer(rail.get("z"), "Hanging rail height", low + t, high - t - RAIL[1])
+        integer(rail.get("bay", 0), "Bay", 0, count)
+    places = d.get("shelf_bays", {})
+    if not isinstance(places, dict) or set(places) - set(d["shelves"]):
+        raise DesignError("shelf_bays names a bay for existing shelves.")
+    for bay in places.values():
+        integer(bay, "Bay", 1, count)
+
+
 def _validate_shape(d):
     if d.get("contour") not in (None, "rectangle") or set(d) & {"polygon", "mesh", "brep", "outline"}:
         raise DesignError("This build supports rectangular board outlines. Preserve other contours as reference geometry.")
@@ -130,28 +206,37 @@ def _validate_shape(d):
             value not in GRAINS for value in d.get("grain_overrides", {}).values()):
         raise DesignError("Grain must be none, x, y, vertical or horizontal.")
     if d["family"] in {"panel", "worktop"}:
-        if any(d[k] for k in ("shelves", "back", "toe", "doors", "drawers", "internal_drawers")):
+        if any(d.get(k) for k in ("shelves", "back", "toe", "doors", "drawers", "internal_drawers",
+                                    "dividers", "rails", "shelf_bays", "drawer_zone", "corner")):
             raise DesignError("An independent board cannot contain cabinet fittings.")
         return
     w, y, h, t = (d[k] for k in ("width", "depth", "height", "thickness"))
     if min(w, y, h) <= 2 * t or d["back"] >= y or d["toe"] + 2 * t >= h:
         raise DesignError("Cabinet envelope cannot contain this construction.")
-    if d["doors"] and d["drawers"]:
+    _validate_interior(d)
+    if d["doors"] and d["drawers"] and not d.get("drawer_zone"):
         raise DesignError("Overlaid doors and drawer fronts overlap; use internal drawers or separate bays.")
-    if d["drawers"] and d["shelves"]:
+    if d["drawers"] and not d["doors"] and d["shelves"]:
         raise DesignError("An external drawer bank cannot share its height with fixed shelves.")
+    if d["internal_drawers"] and d["drawers"]:
+        raise DesignError("Choose a drawer bank or drawers behind the doors, not both.")
     if d["internal_drawers"] and not d["doors"]:
         raise DesignError("Internal drawer stacks require a door configuration.")
-    if d["shelves"] and (w - 2 * (t + d["shelf_side_clearance"]) <= 0
+    if d["shelves"] and (min(b - a for a, b in bays(d)) - 2 * d["shelf_side_clearance"] <= 0
                          or y - d["back"] - d["shelf_front_clearance"] <= 0):
         raise DesignError("Shelf clearance exceeds interior.")
-    previous = t + d["toe"]
+    (low, high), _, split = zones(d)
+    low += t if split is None or low == d["toe"] else t - t // 2     # half of the fixed board at the split
+    high -= t if split is None or high == h else t // 2
     if d["internal_drawers"]:
-        previous += (h - previous - t) // 3
+        low += (high - low) // 3
+    free = dict.fromkeys(range(1, len(bays(d)) + 1), low)
     for name, z in sorted(d["shelves"].items(), key=lambda item: item[1]):
         identifier(name)
-        integer(z, "Shelf height", previous, h - 2 * t)
-        previous = z + t
+        bay = d.get("shelf_bays", {}).get(name)
+        across = [bay] if bay else list(free)
+        integer(z, "Shelf height", max(free[n] for n in across), high - t)
+        free.update(dict.fromkeys(across, z + t))
 
 
 def _transform(instance, width):
@@ -491,9 +576,9 @@ def _mirror_outline(outline, x):
             **({"cutouts": [geometry.mirror_x(c, True, x) for c in outline["cutouts"]]} if "cutouts" in outline else {})}
 
 
-EXTERIOR_ROLES = re.compile(r"^(door-\d+(-(left|right|top|bottom))?|drawer-\d+-front|toe)$")
-INTERIOR_ROLES = re.compile(r"^(side-[LR]|top|bottom|back|drawer-\d+-(left|right|inner-front|inner-back|bottom))$")
-CARCASS_ROLES = ("side-L", "side-R", "top", "bottom")
+EXTERIOR_ROLES = re.compile(r"^(door-\d+(-(left|right|top|bottom))?|drawer-\d+-front|toe(-2)?|blind-panel)$")
+INTERIOR_ROLES = re.compile(r"^(side-[LR]|end-L|top|bottom|back(-2)?|drawer-\d+-(left|right|inner-front|inner-back|bottom))$")
+CARCASS_ROLES = ("side-L", "side-R", "end-L", "top", "bottom", "mid")
 
 
 def _front_meaning(role):
@@ -517,7 +602,7 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
         raise DesignError("Confirmed facts must be a mapping.")
 
     def part(role, dims, anchor, axes=(AXIS_X, AXIS_Y, AXIS_Z), *,
-             material=None, classification=None, hand=None):
+             material=None, classification=None, hand=None, outline=None):
         x, y0, thick = dims
         if min(dims) <= 0:
             raise DesignError(f"{role}: construction yields a nonpositive dimension.")
@@ -554,8 +639,8 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
             "operation_ids": [],
         }
         polygons = None
-        if role in outlines:
-            stored, _ = _board_outline(outlines[role], x, y0, role)
+        if role in outlines or outline is not None:
+            stored, _ = _board_outline(outlines.get(role, outline), x, y0, role)
             if mirrored:
                 stored = _mirror_outline(stored, x)
             _, polygons = _board_outline(stored, x, y0, role)
@@ -579,7 +664,7 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
         for op in row_ops:
             issues.extend({"code": error, "subject": op["operation_id"]} for error in op["validation_errors"])
 
-    def hardware(kind, qty):
+    def hardware(kind, qty, longest=None):
         proposed = d.get("hardware_models", {}).get(kind)
         if proposed is not None:
             sku = identifier(proposed["sku"])
@@ -587,9 +672,14 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
                 raise DesignError("A proposed hardware model requires a source.")
         else:
             sku = None
+        lengths = (proposed or {}).get("lengths")
+        fits = max((n for n in lengths if longest is None or n <= longest), default=None) if lengths else None
+        if lengths and fits is None:
+            issues.append({"code": "SLIDE_LENGTH_UNAVAILABLE", "subject": f"{iid}/{kind}"})
         purchasing.append({"item_id": f"{iid}/{kind}", "sku": sku, "quantity": qty,
                            "status": "proposed" if sku else "unresolved", "kind": kind,
-                           "module_id": iid, **({"source": proposed["source"]} if proposed else {})})
+                           "module_id": iid, **({"source": proposed["source"]} if proposed else {}),
+                           **({"length_um": fits} if fits else {})})
         issues.append({"code": "HARDWARE_MODEL_UNCONFIRMED", "subject": f"{iid}/{kind}"})
 
     if d["family"] in {"panel", "worktop"}:
@@ -607,6 +697,49 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
         left_axes = (NEG_Z, AXIS_Y, AXIS_X)
         right_axes = (AXIS_Z, AXIS_Y, NEG_X)
         vertical = (AXIS_X, AXIS_Z, NEG_Y)
+        facing_right = (AXIS_Y, AXIS_Z, AXIS_X)          # an upright board seen from the right, as in a corner leg
+        corner = d.get("corner", {})
+        doors, drawers, split = zones(d)
+    if d["family"] not in {"panel", "worktop"} and corner.get("type") == "L":
+        # Two legs around the inside corner: backs on x = 0 and y = depth, fronts on x = arm and y = depth - arm.
+        arm, front_y = corner["arm"], y - corner["arm"]
+
+        def leg_board(role, level, front, side, **options):
+            """An L-shaped horizontal board between the backs and the leg ends, set back from the fronts."""
+            x0, y0 = back + (side if role.startswith("shelf-") and not back else 0), t + side
+            long_x, long_y = w - t - side - x0, y - back - y0
+            notch_x, notch_y = arm - front - x0, front_y + front - y0
+            path = [[0, 0], [notch_x, 0], [notch_x, notch_y], [long_x, notch_y], [long_x, long_y], [0, long_y]]
+            if options.pop("down", False):               # its face points down, so local x runs the other way
+                part(role, (long_x, long_y, t), (x0 + long_x, y0, level), (NEG_X, AXIS_Y, NEG_Z),
+                     outline={"path": geometry.mirror_x(path, True, long_x)})
+            else:
+                part(role, (long_x, long_y, t), (x0, y0, level), outline={"path": path})
+
+        part("end-L", (body_height, arm, t), (0, 0, toe), (AXIS_Z, AXIS_X, AXIS_Y))
+        part("side-R", (body_height, arm, t), (w, front_y, toe), right_axes, hand="right")
+        leg_board("bottom", toe, 0, 0)
+        leg_board("top", h, 0, 0, down=True)
+        if back:
+            part("back", (w - t - back, body_height - 2 * t, back), (back, y, toe + t), vertical)
+            part("back-2", (y - t, body_height - 2 * t, back), (0, t, toe + t), facing_right)
+        if toe and "leg" not in d.get("fittings", {}):
+            inset = min(rules["toe_setback"], arm - t)
+            part("toe", (w - t - (arm - inset), toe, t), (arm - inset, front_y + inset, 0), vertical)
+            part("toe-2", (front_y + inset - 2 * t, toe, t), (arm - inset, t, 0), facing_right)
+        for name, z in sorted(d["shelves"].items()):
+            leg_board(f"shelf-{name}", z, d["shelf_front_clearance"], d["shelf_side_clearance"])
+        if d["doors"]:
+            # A folding pair: door 1 hangs on the right side, door 2 is hinged to door 1 in the inside corner.
+            door_height = body_height - 2 * gap
+            count = hinge_count(rules, door_height)
+            hardware("hinges", count)
+            hardware("folding-hinges", count)
+            part("door-1", (w - gap - (arm + t + gap), door_height, t), (arm + t + gap, front_y, toe + gap),
+                 vertical, material=d["front_material"], hand="right")
+            part("door-2", (front_y - 2 * gap, door_height, t), (arm, gap, toe + gap),
+                 facing_right, material=d["front_material"], hand="right")
+    elif d["family"] not in {"panel", "worktop"}:
         part("side-L", (body_height, y, t), (0, 0, h), left_axes, hand="left")
         part("side-R", (body_height, y, t), (w, 0, toe), right_axes, hand="right")
         part("bottom", (inner_w, inner_d, t), (t, 0, toe))
@@ -615,38 +748,71 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
             part("back", (inner_w, body_height - 2 * t, back), (t, y, toe + t), vertical)
         if toe and "leg" not in d.get("fittings", {}):      # legs stand in the open where the plinth was
             part("toe", (inner_w, toe, t), (t, min(rules["toe_setback"], y - t), 0), vertical)
+        floor, ceiling = doors[0] + t, doors[1] - t
+        if split is not None:                            # a fixed board separates the doors from the drawer bank
+            level = split - t // 2
+            part("mid", (inner_w, inner_d, t), (t, 0, level))
+            floor, ceiling = (level + t, ceiling) if doors[0] == split else (floor, level)
+        for name, x in sorted(d.get("dividers", {}).items()):
+            part(f"divider-{name}", (ceiling - floor, inner_d, t), (x + t, 0, floor), right_axes)
+        openings = bays(d)
         for name, z in sorted(d["shelves"].items()):
             clear = d["shelf_side_clearance"]
             front_clear = d["shelf_front_clearance"]
-            part(f"shelf-{name}", (inner_w - 2 * clear, inner_d - front_clear, t), (t + clear, front_clear, z))
+            bay = d.get("shelf_bays", {}).get(name)
+            for n, (left, right) in enumerate(openings, 1):
+                if bay in (None, n):
+                    role = f"shelf-{name}" + (f"-{n}" if bay is None and len(openings) > 1 else "")
+                    part(role, (right - left - 2 * clear, inner_d - front_clear, t), (left + clear, front_clear, z))
+        for name, rail in sorted(d.get("rails", {}).items()):
+            for n, (left, right) in enumerate(openings, 1):
+                if rail.get("bay", 0) in (0, n):
+                    role = f"rail-{name}" + (f"-{n}" if not rail.get("bay") and len(openings) > 1 else "")
+                    part(role, (right - left, RAIL[1], RAIL[0]), (left, (inner_d + RAIL[0]) // 2, rail["z"]), vertical,
+                         material="REF_RAIL", classification="purchased")
+        # Where doors meet the drawer bank, the two fronts share one gap centred on the split.
+        half = gap // 2
         if d["doors"]:
-            openings = distribute(w, d["doors"], gap)
-            door_height = body_height - 2 * gap
+            blind = corner.get("blind", 0)
+            openings = [(left + max(0, blind - gap), length) for left, length in
+                        distribute(w - max(0, blind - gap), d["doors"], gap)]
+            door_z = doors[0] + (gap - half if split is not None and doors[0] == split else gap)
+            door_height = doors[1] - (half if split is not None and doors[1] == split else gap) - door_z
             hardware("hinges", d["doors"] * hinge_count(rules, door_height))
             for index, (left, length) in enumerate(openings, 1):
-                hand = "left" if index % 2 else "right"
+                hand = "right" if blind else "left" if index % 2 else "right"
                 if d.get("glass"):
                     rail = min(rules["glass_rail"], length // 4, door_height // 4)
                     for suffix, edge in (("left", left), ("right", left + length - rail)):
                         part(f"door-{index}-{suffix}", (rail, door_height, t),
-                             (edge, 0, toe + gap), vertical, material=d["front_material"], hand=hand)
-                    for suffix, level in (("bottom", toe + gap), ("top", h - gap - rail)):
+                             (edge, 0, door_z), vertical, material=d["front_material"], hand=hand)
+                    for suffix, level in (("bottom", door_z), ("top", door_z + door_height - rail)):
                         part(f"door-{index}-{suffix}", (length - 2 * rail, rail, t),
                              (left + rail, 0, level), vertical, material=d["front_material"], hand=hand)
                     glass_t = rules["glass_thickness"]
                     part(f"door-{index}-glass", (length - 2 * rail, door_height - 2 * rail, glass_t),
-                         (left + rail, -(t - glass_t) // 2, toe + gap + rail), vertical,
+                         (left + rail, -(t - glass_t) // 2, door_z + rail), vertical,
                          material="REF_GLASS_6", classification="purchased", hand=hand)
                 else:
-                    part(f"door-{index}", (length, door_height, t), (left, 0, toe + gap),
+                    part(f"door-{index}", (length, door_height, t), (left, 0, door_z),
                          vertical, material=d["front_material"], hand=hand)
+        if corner.get("type") == "blind":                # closes the part the next run of cabinets stands against
+            part("blind-panel", (corner["blind"] - 2 * gap, body_height - 2 * gap, t), (gap, 0, toe + gap), vertical,
+                 material=d["front_material"])
         drawer_count = d["drawers"] or d["internal_drawers"]
         if drawer_count:
             internal = bool(d["internal_drawers"])
-            hardware("slide-pairs", drawer_count)
-            levels = distribute((body_height - 2 * t) // 3 if internal else body_height, drawer_count, gap)
+            hardware("slide-pairs", drawer_count,
+                     longest=inner_d - (2 * t if internal else 0) - rules["drawer_depth_clearance"])
+            low, high, box_top = toe, h, h - t
+            if split is not None:
+                low, high = (split - half, h) if drawers[0] == split else (toe, split + gap - half)
+                box_top = h - t if drawers[0] == split else level
+            box_floor = level + t if split is not None and drawers[0] == split else toe + t
+            levels = distribute((body_height - 2 * t) // 3 if internal else high - low, drawer_count, gap)
+            slides = {} if internal else d.get("hardware_models", {}).get("slide-pairs", {})
             for index, (offset, span) in enumerate(levels, 1):
-                z = toe + offset + (t if internal else 0)
+                z = low + offset + (t if internal else 0)
                 face_y = t * 2 if internal else 0
                 face_w = inner_w - 2 * gap if internal else w - 2 * gap
                 face_x = t + gap if internal else gap
@@ -654,9 +820,13 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
                      vertical, material=d["front_material"])
                 wall, base = rules["drawer_wall"], rules["drawer_base"]
                 clear = rules["internal_drawer_side_clearance" if internal else "drawer_side_clearance"]
+                if "inside_deduction" in slides:         # undermount: the maker fixes the drawer's inside width
+                    clear = slides["inside_deduction"] // 2 - wall
+                elif "side_clearance" in slides:
+                    clear = slides["side_clearance"]
                 drawer_w, drawer_d = inner_w - 2 * clear, inner_d - face_y - rules["drawer_depth_clearance"]
-                z0 = max(z + rules["drawer_lift"], toe + t)
-                wall_h = min(span - 2 * rules["drawer_lift"], rules["drawer_max_wall_height"], h - t - z0 - base)
+                z0 = max(z + rules["drawer_lift"], box_floor)
+                wall_h = min(span - 2 * rules["drawer_lift"], rules["drawer_max_wall_height"], box_top - z0 - base)
                 if min(wall_h, drawer_w - 2 * wall, drawer_d - 2 * wall) <= 0:
                     raise DesignError("Reference drawer box cannot fit its available interior.")
                 x0, y0 = t + clear, face_y + rules["drawer_front_offset"]
@@ -671,7 +841,8 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
                 part(f"drawer-{index}-inner-back", (drawer_w - 2 * wall, wall_h, wall),
                      (x0 + wall, y0 + drawer_d, z0 + base), vertical, material="REF_DRAWER_12")
 
-    joints = _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules)
+    joints = _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules,
+                            d.get("hardware_models", {}).get("hinges", {}))
 
     placements = []
     if d.get("fittings"):
@@ -720,11 +891,14 @@ def _compile_instance(iid, instance, d, rules, joinery_rules=None):
     return parts, operations, purchasing, issues, joints, placements
 
 
-def _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules):
+def _apply_joinery(iid, parts, operations, purchasing, issues, rules, joinery_rules, hinge=None):
     """Add rule-generated drilling to one cabinet (joinery.py). Hand-entered operations marked ``override`` win over
     any generated operation they overlap; everything else is validated and conflict-checked together."""
     if joinery_rules is None:
         return []
+    cup = {f"hinge_{k}": hinge[k] for k in ("cup_diameter", "cup_depth") if k in (hinge or {})}
+    if cup:                                             # the chosen hinge decides its own cup
+        joinery_rules = {**joinery_rules, **cup}
     source = f"rule:{joinery_rules['id']}@{digest(joinery_rules)[:12]}"
     generated, joints, joint_issues = joinery.generate(parts, joinery_rules, source,
                                                        lambda height: hinge_count(rules, height))
@@ -901,9 +1075,12 @@ def compile_project(p):
                 "production_eligible": False, "parts": parts, "operations": operations, "purchasing": purchasing,
                 "issues": issues, **({"visual": visual} if visual else {}),
                 **({"joinery_rules": joinery_rules, "joints": joints} if joinery_rules is not None else {})}
+    if p.get("staging", {}).get("room"):
+        # Also added last: the room is a check on the design, not a part of it.
+        compiled["issues"] = [*compiled["issues"], *staging.wall_fit(p, compiled)]
     if p.get("limits"):
         # Added last, so a rule never changes the cut list or its digest.
-        compiled["issues"] = [*issues, *staging.broken_rules(p, compiled)]
+        compiled["issues"] = [*compiled["issues"], *staging.broken_rules(p, compiled)]
     return compiled
 
 

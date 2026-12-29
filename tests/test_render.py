@@ -364,24 +364,6 @@ def test_native_renderer_selection_is_the_same_on_both_platforms():
     assert {"libOpenImageDenoise_device_cpu.2.5.1.dylib", "OpenImageDenoise_device_cpu.dll"} <= OIDN
 
 
-def test_short_photo_requests_do_not_silently_ignore_other_instructions():
-    from formamill.design_agent import quick_plan
-
-    def shortcut(text):
-        return quick_plan({"selection": {"instances": []}}, [text], "zh")
-
-    result = shortcut("给这个工程渲染一张暖光展厅主图，把门板换成胡桃木，画幅 4:5，附上产品蒙版。只改效果图。")
-    assert result["status"] == "render" and result["commands"] == []
-    assert result["settings"] == {"views": ["overview"], "preset": "boutique", "aspect": "4:5",
-                                  "product_mask": True, "finishes": [{"target": "fronts", "finish": "walnut"}]}
-    assert shortcut("渲染一张4K木梁阁楼主图和特写")["settings"]["views"] == ["overview", "detail"]
-    assert shortcut("渲染一张暖光展厅柜间视角")["settings"] == {"views": ["aisle"], "preset": "boutique"}
-    assert shortcut("Render studio hero with walnut doors")["settings"]["preset"] == "studio"
-    for text in ("请不要渲染", "渲染主图，把柜子加宽十公分", "渲染4:5和16:9", "渲染日光和暖光",
-                 "渲染门板换成胡桃木，再换成其他颜色", "渲染一张上传到展厅"):
-        assert shortcut(text) is None
-
-
 def test_mac_scalar_uses_raw_film_and_normalizes_nonuniform_weights(monkeypatch):
     from formamill.render import device
 

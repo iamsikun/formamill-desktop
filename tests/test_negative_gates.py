@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from formamill.assistant import validate_proposal
+from formamill.agent_commands import build_candidate
 from formamill.domain import DesignError, add, compile_project, definition, project
 from formamill.fixtures import syn_box, syn_ops
 from formamill.nesting import plan, verify
@@ -79,33 +79,27 @@ def test_reference_stock_route_is_fail_closed():
         require_machine_release(p)
 
 
-def test_llm_cannot_infer_units_or_bypass_transaction():
+def test_a_batch_needs_units_and_known_commands():
     p = syn_box()
     untouched = deepcopy(p)
-    op = {"action": "SetDimension", "target": "box", "field": "width", "value": 700, "unit": "mm"}
-    reply = {"status": "propose", "message": "", "commands": [op]}
-    with pytest.raises(DesignError, match="unit"):
-        validate_proposal(p, reply, request_text="Set box width to 700")
-    with pytest.raises(DesignError, match="Unsupported"):
-        validate_proposal(p, {**reply, "commands": [op, {"action": "Release"}]})
+    op = {"action": "SetDimension", "target": "box", "field": "width", "value": 700}
+    with pytest.raises(DesignError):
+        build_candidate(p, [op])
+    with pytest.raises(DesignError):
+        build_candidate(p, [{**op, "unit": "mm"}, {"action": "Release"}])
     assert p == untouched
 
 
 def test_existing_machining_issue_does_not_hide_a_new_invalid_operation():
     p = syn_ops()
     before = deepcopy(p)
-    assert any(row["validation_errors"] for row in compile_project(p)["operations"])
-
-    command = {"action": "SetDimension", "target": "left", "field": "width", "value": 250, "unit": "mm"}
-    reply = {"status": "propose", "message": "", "commands": [command]}
-    allowed = validate_proposal(p, reply, request_text="Make the panel 250 mm wide.")
-    assert allowed["project"]["definitions"]["left"]["width"] == 250000
-    assert allowed["project"]["instances"]["right"]["definition"] == "left"
-    assert any(row["code"] == "UNSUPPORTED_OPERATION" for row in allowed["issues"]["existing"])
-
-    reply["commands"] = [{**command, "value": 150}]
-    with pytest.raises(DesignError, match="OPERATION_OUT_OF_BOUNDS on left/board/op2"):
-        validate_proposal(p, reply, request_text="Make the panel 150 mm wide.")
+    command = {"action": "SetDimension", "target": "left", "field": "width", "value": 250, "unit": "mm", "scope": "linked"}
+    updated, _, change = build_candidate(p, [command])
+    assert updated["definitions"]["left"]["width"] == 250000
+    assert any(row["code"] == "UNSUPPORTED_OPERATION" for row in change["issues"]["existing"])
+    _, _, change = build_candidate(p, [{**command, "value": 150}])
+    new = [row for key in ("added", "worsened") for row in change["issues"][key]]
+    assert any(row["code"] == "OPERATION_OUT_OF_BOUNDS" and row["subject"] == "left/board/op2" for row in new)
     assert p == before
 
 

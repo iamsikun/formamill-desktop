@@ -293,8 +293,7 @@ class ViewportController(QtCore.QObject):
             b.setToolTip(f"{ui_text('tool.' + key)}  ({shortcut})")
             b.setAccessibleName(ui_text("tool." + key))
         for key, b in self.bar_buttons.items():
-            b.setText(ui_text(f"bar.{key}", iid=self.bar_id.text()) if key == "ask" else ui_text(f"bar.{key}"))
-        self.bar_buttons["ask"].setVisible(getattr(self.shell, "palette", None) is not None)
+            b.setText(ui_text(f"bar.{key}"))
         self.hint_text.setText(ui_text("nav.hint"))
         self.hint_close.setText(ui_text("nav.hint.dismiss"))
         self.legend.setText(ui_text("legend.completeness"))
@@ -412,8 +411,8 @@ class ViewportController(QtCore.QObject):
             item = p["instances"][iid]
             self.shell.apply_commands([{"action": "Mirror", "target": iid, "mirrored": not item["mirror"]}],
                                       "Mirror FormaMill module")
-        elif key == "ask" and getattr(self.shell, "palette", None):
-            self.shell.palette.open(ask=True)
+        elif key == "ask":
+            self.shell.copy_request("")
 
     def _label_hit(self, pos):
         for field, (iid, point) in self.label_targets.items():

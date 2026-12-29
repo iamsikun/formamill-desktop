@@ -13,7 +13,10 @@ from .geometry import segments, tessellate
 ROOT = "FormaMillProject"
 COLORS = {"REF_WHITE_18": (0.85, 0.84, 0.81), "REF_OAK_18": (0.58, 0.38, 0.22),
           "REF_DARK_18": (0.20, 0.19, 0.18), "REF_BLUE_18": (0.46, 0.65, 0.74),
-          "REF_GLASS_6": (0.48, 0.60, 0.66), "REF_STONE_20": (0.64, 0.62, 0.59)}
+          "REF_GLASS_6": (0.48, 0.60, 0.66), "REF_STONE_20": (0.64, 0.62, 0.59),
+          "REF_RAIL": (0.70, 0.71, 0.72), "EGGER_W1000_ST9_18": (0.93, 0.93, 0.92), "EGGER_W1200_ST19_18": (0.90, 0.90, 0.87),
+          "EGGER_U250_ST9_18": (0.76, 0.68, 0.58), "EGGER_F187_ST9_18": (0.33, 0.32, 0.31),
+          "EGGER_H3303_ST10_18": (0.67, 0.50, 0.33)}
 
 
 def part_point(row, x, y, z):

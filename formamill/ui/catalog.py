@@ -4,13 +4,14 @@ Codes and object IDs are shown to engineers as they are; these are the readable 
 """
 from __future__ import annotations
 
+from .. import starter
 from .strings import S, add, text
 
 FAMILY = {
     "base": ("Base cabinet", "地柜", "地櫃"), "wall": ("Wall cabinet", "吊柜", "吊櫃"),
     "wardrobe": ("Wardrobe", "衣柜", "衣櫃"), "open": ("Open unit", "开放柜", "開放櫃"),
     "vanity": ("Vanity", "浴室柜", "浴室櫃"), "drawers": ("Drawer base", "抽屉柜", "抽屜櫃"),
-    "corner": ("Corner base", "转角柜", "轉角櫃"), "panel": ("Loose board", "独立板件", "獨立板件"),
+    "corner": ("Corner cabinet", "转角柜", "轉角櫃"), "panel": ("Loose board", "独立板件", "獨立板件"),
     "worktop": ("Worktop", "台面", "檯面"),
 }
 MATERIAL = {
@@ -22,6 +23,8 @@ MATERIAL = {
     "REF_STONE_20": ("Reference stone 20", "参考石材 20", "參考石材 20"),
     "REF_DRAWER_BOTTOM_6": ("Drawer bottom 6", "参考抽屉底板 6", "參考抽屜底板 6"),
     "REF_DRAWER_12": ("Drawer box 12", "参考抽屉围板 12", "參考抽屜圍板 12"),
+    "REF_RAIL": ("Hanging rail tube", "挂衣杆管材", "掛衣桿管材"),
+    **{key: (row["name"], row["name_zh"], row["name_zh"]) for key, row in starter.MATERIALS.items()},
 }
 GRAIN = {"vertical": ("Vertical", "竖纹", "豎紋"), "horizontal": ("Horizontal", "横纹", "橫紋"),
          "none": ("None", "无方向", "無方向"), "x": ("Board X (old)", "板件 X（旧）", "板件 X（舊）"),
@@ -33,6 +36,9 @@ ROLE = {
     "left": ("Left side", "左侧板", "左側板"), "right": ("Right side", "右侧板", "右側板"),
     "glass": ("Glass", "玻璃", "玻璃"), "inner-front": ("Inner front", "内前板", "內前板"),
     "inner-back": ("Inner back", "内后板", "內後板"),
+    "mid": ("Fixed shelf", "固定层板", "固定層板"), "divider": ("Divider", "中立板", "中立板"), "rail": ("Hanging rail", "挂衣杆", "掛衣桿"),
+    "end-L": ("Left end", "左端板", "左端板"), "back-2": ("Left back", "左背板", "左背板"), "toe-2": ("Left toe kick", "左踢脚板", "左踢腳板"),
+    "blind-panel": ("Blind panel", "转角封板", "轉角封板"),
     "shelf": ("Shelf", "层板", "層板"), "door": ("Door", "门板", "門板"), "drawer": ("Drawer", "抽屉", "抽屜"),
 }
 DOOR_PART = {"left": ("left stile", "左竖框", "左豎框"), "right": ("right stile", "右竖框", "右豎框"),
@@ -62,8 +68,8 @@ def board_name(role, lang="en"):
     kind, _, suffix = role.partition("-")
     if role in ROLE:
         return name(ROLE, role, lang)
-    if kind == "shelf":
-        return f"{name(ROLE, 'shelf', lang)} {suffix.removeprefix('s')}"
+    if kind in ("shelf", "divider", "rail"):
+        return f"{name(ROLE, kind, lang)} {suffix.removeprefix(kind[0])}"
     if kind in ("door", "drawer"):
         number, _, part = suffix.partition("-")
         table = DOOR_PART if kind == "door" else ROLE

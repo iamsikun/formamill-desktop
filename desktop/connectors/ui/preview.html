@@ -37,12 +37,12 @@ const $ = id => document.getElementById(id);
 const localized = {
   en: {title:'FormaMill preview', field:'Field', before:'Before', after:'After', objects:'Objects',
        apply:'Apply approved edit', undo:'Undo edit', new:'New', worse:'Worsened', existing:'Existing', fixed:'Resolved',
-       approve:'Review and approve in the FormaMill Design Assistant before applying.', blocked:'This preview cannot be applied.',
+       approve:'Review and approve in FormaMill before applying.', blocked:'This preview cannot be applied.',
        applied:'Edit applied.', undone:'Edit undone.', wait:'Waiting for FormaMill…', unavailable:'Could not contact FormaMill.',
        unknown:'Check operation status before retrying this edit.'},
   zh: {title:'FormaMill 修改预览', field:'字段', before:'原值', after:'新值', objects:'受影响对象',
        apply:'应用已批准修改', undo:'撤销修改', new:'新增', worse:'恶化', existing:'已有', fixed:'已解决',
-       approve:'请先在 FormaMill 设计助手中审阅和批准。', blocked:'此预览无法应用。',
+       approve:'请先在 FormaMill 中审阅和批准。', blocked:'此预览无法应用。',
        applied:'修改已应用。', undone:'修改已撤销。', wait:'正在等待 FormaMill…', unavailable:'无法连接 FormaMill。',
        unknown:'请先查询操作状态，再决定是否重试。'}
 };
@@ -54,7 +54,7 @@ let receipt = null;
 let operation = null;
 let waiting = false;
 const pending = new Map();
-const units = new Set(['width','depth','height','thickness','back','toe','gap','allowance','shelf_front_clearance','shelf_side_clearance']);
+const units = new Set(['width','depth','height','thickness','back','toe','gap','allowance','shelf_front_clearance','shelf_side_clearance','arm','blind','z']);
 
 function send(message) {
   window.parent.postMessage({jsonrpc:'2.0', ...message}, parentOrigin && parentOrigin !== 'null' ? parentOrigin : '*');
@@ -78,7 +78,7 @@ function language(locale) {
   for (const id of ['title','field','before','after','apply','undo']) $(id).textContent = strings[id];
 }
 function fieldValue(value, path) {
-  if (typeof value === 'number' && (units.has(path.at(-1)) || path.includes('shelves'))) {
+  if (typeof value === 'number' && (units.has(path.at(-1)) || path.includes('shelves') || path.includes('dividers'))) {
     return `${value / 1000} mm`;
   }
   return value === null || value === undefined ? '—' : JSON.stringify(value);

@@ -121,27 +121,15 @@ def stage_pills(compiled, lang="en", *, quote_state="draft"):
     return pills
 
 
-def assistant_state(config):
-    """``off`` without a configured model, ``local`` for a local endpoint, else the cloud provider's name."""
-    if config is None:
-        return "off", None
-    if getattr(config, "cloud", False):
-        return "cloud", getattr(config, "kind", "cloud")
-    return "local", getattr(config, "model", None)
-
-
-def status_bar(compiled, config, lang="en"):
+def status_bar(compiled, clients=0, lang="en"):
     count = issue_count(compiled)
-    kind, provider = assistant_state(config)
-    assistant = {"off": text("status.assistant.off", lang), "local": text("status.assistant.local", lang),
-                 "cloud": text("status.assistant.cloud", lang, provider=provider or "")}[kind]
     return {
         "issues": None if compiled is None else (text("status.issues.one", lang) if count == 1
                                                  else text("status.issues", lang, n=count)),
         "issue_count": count,
         # Production is never eligible in this build (G2): every output is reference.
         "trust": text("status.reference", lang), "trust_tip": text("status.reference.tip", lang),
-        "assistant": assistant, "assistant_kind": kind,
+        "clients": text("status.clients", lang, n=clients) if clients else text("status.clients.none", lang),
     }
 
 

@@ -41,7 +41,7 @@ add({
     "measure.distance": ("Distance", "距离", "距離"), "measure.offset": ("Move by", "移动距离", "移動距離"),
     "bar.resize": ("Resize", "调整尺寸", "調整尺寸"), "bar.duplicate": ("Duplicate", "复制", "複製"),
     "bar.mirror": ("Mirror", "镜像", "鏡像"), "bar.more": ("More", "更多", "更多"),
-    "bar.ask": ("Ask about {iid}", "就 {iid} 提问", "就 {iid} 提問"),
+    "bar.ask": ("Copy for AI", "复制给 AI", "複製給 AI"),
     "view.3d": ("3D", "3D", "3D"), "view.plan": ("Plan", "平面", "平面"), "view.elevation": ("Elevation", "立面", "立面"),
     "display.materials": ("Materials", "材质", "材質"), "display.completeness": ("Completeness", "完整度", "完整度"),
     "view.fit": ("Fit selection", "适配选中", "適配選取"),

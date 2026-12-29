@@ -197,8 +197,11 @@ def test_mcp_resource_uses_authenticated_dispatcher_and_never_opens_paths():
         async with Client(make_server([spec], invoke)) as client:
             templates = await client.list_resource_templates()
             assert [template.uri_template for template in templates.resource_templates] == [
-                "formamill://artifact/{artifact}/{offset}",
+                "formamill://artifact/{artifact}", "formamill://artifact/{artifact}/{offset}",
             ]
+            whole = await client.read_resource("formamill://artifact/owned-artifact")
+            assert whole.contents[0].blob == "aGVsbG8=" and requests.pop() == (
+                "read_artifact", {"artifact": "owned-artifact", "offset": 0})
             read = await client.read_resource("formamill://artifact/owned-artifact/0")
             assert read.contents[0].blob == "aGVsbG8="
             assert read.contents[0].mime_type == "text/plain"
@@ -255,3 +258,17 @@ def test_preview_card_is_optional_and_declares_a_packaged_ui_resource():
             assert json.loads(result.content[0].text)["data"]["proposal"] == "proposal-id"
 
     anyio.run(exercise)
+
+
+def test_a_picture_is_sent_once_and_file_bytes_stay_out_of_the_text():
+    from base64 import b64encode
+    from formamill.agent_mcp import _tool_result
+
+    photo = b64encode(b"\xff\xd8\xff" + b"p" * 300_000).decode()
+    reply = _tool_result({"ok": True, "data": {"artifact": "a", "next_offset": None, "base64": photo,
+                                               "image": {"mime_type": "image/jpeg", "data": photo}}}, "read_artifact")
+    assert reply.content[1].data == photo and len(reply.content[0].text) < 400
+    assert "base64" not in reply.structured_content["data"]
+    archive = b64encode(b"PK" + b"z" * 300_000).decode()
+    reply = _tool_result({"ok": True, "data": {"artifact": "a", "next_offset": None, "base64": archive}}, "read_artifact")
+    assert len(reply.content[0].text) < 200 and reply.structured_content["data"]["base64"] == archive

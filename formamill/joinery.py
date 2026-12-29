@@ -252,6 +252,7 @@ def _distance(box, point):
 def _hinges(rows, rules, hinge_count, ops, issues):
     by_role = {r["role"]: r for r in rows}
     sides = [by_role[r] for r in ("side-L", "side-R") if r in by_role]
+    folding = "end-L" in by_role             # an L-shaped corner: door 2 hangs on door 1, not on a side panel
     index = 1
     while f"door-{index}" in by_role or f"door-{index}-left" in by_role:
         plain = by_role.get(f"door-{index}")
@@ -274,6 +275,8 @@ def _hinges(rows, rules, hinge_count, ops, issues):
             ops.add(target, "hinge-cup", face, "blind_hole", (cx, h), [rules["hinge_cup_diameter"]],
                     rules["hinge_cup_depth"])
         edge = _world_of(target, (0 if hinge_at_x_min else x, y // 2, 0))
+        if folding and index == 2:
+            break
         side = min(sides, key=lambda s: _distance(_box(s), edge), default=None)
         if side is None or _distance(_box(side), edge) > 25_000:
             issues.append({"code": "HINGE_PLATE_TARGET_MISSING", "subject": target["part_id"]})
@@ -308,20 +311,31 @@ def _slides(rows, rules, ops):
 
 
 def _shelf_pins(rows, rules, ops):
-    by_role = {r["role"]: r for r in rows}
-    sides = [by_role[r] for r in ("side-L", "side-R") if r in by_role]
-    if len(sides) != 2:
+    uprights = [r for r in rows if r["role"] in ("side-L", "side-R", "end-L") or r["role"].startswith("divider-")]
+    if len(uprights) < 2:
         return
     for row in rows:
         if not row["role"].startswith("shelf-"):
             continue
         box = _box(row)
         z = box[2][0] - rules["shelf_pin_drop"]
-        for side in sides:
+        for side in uprights:
+            # The shelf rests on the two uprights it reaches; a divider in between carries the shelves on both sides.
+            across = _world_axis(side, 2)
+            a, b = _box(side)[across], box[across]
+            lo, hi = _box(side)[2]
+            if max(a[0] - b[1], b[0] - a[1]) > 30_000 or not lo < z < hi:
+                continue
+            divider = side["role"].startswith("divider-")
+            depth = min(rules["shelf_pin_depth"], side["finished"][2] // 2 - 1_000) if divider else rules["shelf_pin_depth"]
+            middle = [sum(v) // 2 for v in box]
+            face = "front" if _local(side, middle)[2] > 0 else "back"
             # Opposite plan corners of the shelf project onto the side's depth axis in any quarter turn.
             ys = sorted(_local(side, (box[0][j], box[1][j], box[2][0]))[1] for j in (0, 1))
+            ys = [max(ys[0], 0), min(ys[1], side["finished"][1])]
             for y in (ys[0] + rules["shelf_pin_setback"], ys[1] - rules["shelf_pin_setback"]):
-                _side_hole(ops, side, "shelf-pin", z, y, rules["shelf_pin_diameter"], rules["shelf_pin_depth"])
+                lx = (z - side["origin"][2]) * side["axes"][0][2]
+                ops.add(side, "shelf-pin", face, "blind_hole", (lx, y), [rules["shelf_pin_diameter"]], depth)
 
 
 def generate(rows, rules, source, hinge_count):

@@ -222,13 +222,11 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
         # The FormaMill interface (ADR-003) ships with every archive: tokens, the window shell and its icon set.
         root = "FormaMill.app/Contents/Resources/" if platform == "macOS-arm64" else ""
         repo = Path(__file__).resolve().parents[1]
-        for name in ("render_view", "render_widgets", "render_quick", "render_session", "render_background",
-                     "render_online"):
+        for name in ("render_view", "render_widgets", "render_quick", "render_session", "render_background"):
             local = f"formamill/ui/views/{name}.py"
             entry = root + "root/" + local
             assert entry in paths and archive.read(entry) == (repo / local).read_bytes(), entry
         assert root + "root/docs/rendering.md" in paths
-        assert root + "root/formamill/render_phrases.py" in paths
         assert {root + "root/docs/licenses/OIDN-" + f for f in ("LICENSE.txt", "THIRD-PARTY.txt")} <= paths
         if portable:
             for local in ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/licenses/OIDN-LICENSE.txt",

@@ -128,7 +128,7 @@ def undo_acceptance(args, report, client, doc, before_widths, *, resume=False):
             resume = True
     if resume:
         calls, report["confirmed_undo_turn"] = run_chat(args, "undo-confirmed", (
-            "我已在 FormaMill 设计助手确认撤销，请执行已批准的撤销，再读回工程和柜子尺寸。 "
+            "我已在 FormaMill 确认撤销，请执行已批准的撤销，再读回工程和柜子尺寸。 "
             f"Call undo with exactly {compact(undo)} and read the result with summary {compact(doc)}."
         ))
     require(any(results(calls, "undo")), "The chat client did not receive a successful Undo")

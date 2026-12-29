@@ -84,7 +84,7 @@ class LayoutProcess(QtCore.QObject):
         super().__init__(parent)
         import os
         from ...domain import encode
-        from ...agent_credentials import secret_names
+        from ...environment import secret_names
         self.revision = revision
         self.request = encode(project).encode("utf-8")
         self.cancelled = False

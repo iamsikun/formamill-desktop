@@ -48,11 +48,10 @@ def test_stage_pills_and_status():
     assert pills["check"]["badge"] == str(len(compiled["issues"]))
     assert pills["make"]["badge"] == "Reference"                     # G2: never approved in this build
     assert state.stage_pills(compiled, "zh-Hant")[1]["label"] == "檢查"
-    status = state.status_bar(compiled, None, "en")
-    assert status["assistant_kind"] == "off" and status["trust"] == "Reference only"
-    cloud = state.status_bar(compiled, SimpleNamespace(cloud=True, kind="anthropic", model="x"), "en")
-    assert cloud["assistant"] == "Assistant · anthropic"
-    assert state.status_bar(None, None)["issues"] is None
+    status = state.status_bar(compiled)
+    assert status["clients"] == "AI clients · none" and status["trust"] == "Reference only"
+    assert state.status_bar(compiled, 2)["clients"] == "AI clients · 2"
+    assert state.status_bar(None)["issues"] is None
 
 
 def test_preferences_round_trip_and_validation():

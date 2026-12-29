@@ -1,6 +1,6 @@
 # FormaMill for furniture design
 
-[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) · [Troubleshooting](#help) · [Connect an assistant](#llm)
+[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) · [Troubleshooting](#help) · [Connect an AI client](#llm)
 
 Design cabinets, change dimensions, render a view and export reference lists. Start with a **600 mm** sample cabinet. FreeCAD is included. After downloading, you can practice offline without an account, coding tools or an AI key.
 
@@ -51,7 +51,7 @@ The Mac version was tested on an Apple silicon Mac mini. The Windows version pas
 
 Once you can reopen the saved sample, you can remove the downloaded ZIP. Keep the whole extracted folder.
 
-In this example, temporary files go in `E:\FormaMill-Data\Temp` and exports in `E:\FormaMill-Data\Outputs`. One export or render runs at a time. Settings, recent paths and assistant history stay on the PC. Windows still needs some space on its system drive.
+In this example, temporary files go in `E:\FormaMill-Data\Temp` and exports in `E:\FormaMill-Data\Outputs`. One export or render runs at a time. Settings, recent paths and proposal receipts stay on the PC. Windows still needs some space on its system drive.
 
 <a id="windows"></a>
 
@@ -76,13 +76,6 @@ Allow **2 GB** for setup. The installed app takes about 690 MB. Open **`FormaMil
 3. **Single-click** the cabinet. On the right under **Size**, replace `600` in **W** with `650` and press **Enter**. Double-clicking switches to board editing.
 4. Press **Ctrl + S** (**⌘ + S** on Mac). Save as `practice.fmill` outside the app folder, for example in `E:\My designs` or Documents. Wait for **Saved** in the top bar before quitting.
 5. Launch again, click **Open file…** and choose your `practice.fmill`. Single-click the cabinet. If the width is still **650 mm**, you did it. Choosing **Sample project** again starts a fresh 600 mm cabinet.
-
-<details>
-<summary>Show the welcome screen · Start is on the right and Sample project is at the bottom left</summary>
-
-![FormaMill welcome screen with Start on the right and Sample project at the lower left](docs/manual/img/welcome.en.png)
-
-</details>
 
 **Dress the room** After saving, scroll down the **Library** list on the left to **Decor** or **Appliances** and click a sofa, plant or fridge to place it. Select a cabinet and open **Finish, handles and legs** on the right to choose a handle. Click **Realistic** above the drawing to see materials and shadows. None of this changes the boards or cut list, and **Undo** takes it back.
 
@@ -115,7 +108,7 @@ When asking for help, give your OS, the step you reached and the exact error tex
 
 - **Offline use** Download one file on a connected machine. On Windows you can move the entire extracted folder. The sample needs no separate FreeCAD or AI downloads.
 - **Update** Back up projects and quit. On Windows, extract the new version into a fresh folder and keep the sibling `FormaMill-Data` folder. Check your projects before deleting the old app. Back up the previous app first on Mac.
-- **Remove** Quit the program, remove the app folder or Mac app and discard unused shortcuts. Keep your projects and exports. Preferences, assistant history and separately stored credentials remain.
+- **Remove** Quit the program, remove the app folder or Mac app and discard unused shortcuts. Keep your projects and exports. Preferences and proposal receipts remain. API keys saved for the built-in assistant in Preview 6 or earlier also remain. Remove entries starting with `FormaMill.Model:` in Keychain Access or Windows Credential Manager.
 - **Specialist CAD tools** To save space, the Windows and Mac versions leave out some of FreeCAD’s own tools: stress simulation (FEM), CNC toolpaths (CAM), buildings (BIM), OpenSCAD, Robot, Reverse Engineering and the Addon Manager. FormaMill’s cabinet design, export and rendering work without them. If you need one, install [FreeCAD](https://www.freecad.org/downloads.php) separately.
 - **Illustrated manual** Open `FormaMill User Manual/index.html` in the extracted Windows folder or on the Mac disk image. Start at chapter 3. Use this README for current setup instructions.
 
@@ -129,55 +122,25 @@ In ordinary chat, guide clicks. Skip code, shell commands, models and pairing un
 
 <a id="llm"></a>
 
-## Optional · Use AI inside FormaMill
+## Optional · Connect Claude Code, Codex or another AI client
 
-A ChatGPT walkthrough only needs this link. To give an assistant access to a project or preview design edits, open a **fresh sample** at 600 mm. Skip local models on computers with little space.
+FormaMill has no AI model of its own and needs no API key. An agent you already use connects through MCP, reads the open project and proposes changes. You approve each change in FormaMill. A ChatGPT walkthrough only needs this link.
 
 <details>
-<summary>Show Windows model settings, cloud API and client pairing instructions (LLM / MCP)</summary>
+<summary>Show Windows client pairing instructions (MCP)</summary>
 
-| Goal | Route | You need |
-| --- | --- | --- |
-| Work offline on the shop PC | A · Local model | A running local server and downloaded model |
-| Use a cloud model inside FormaMill | B · Cloud API | Shop approval, API key and model ID |
-| Ask an external assistant about the open project | C · Client pairing | A local MCP-capable client on the same PC |
-
-### A · Local model with Ollama
-
-1. Install [Ollama](https://ollama.com/download/windows) separately, download a local chat model capable of JSON output and start the service. Run [`ollama list`](https://docs.ollama.com/cli) in PowerShell and copy the complete NAME, including its tag. No model weights are bundled.
-2. Open **Settings → Assistant and connections… → Model settings…**. Choose `ollama` as **Provider**, keep the default endpoint and enter the name as **Model ID**. For default local Ollama leave the API key blank and private network access off.
-3. Start with `json` as **Planning mode**. Click **Test and list models**. Look for `pass` under `checks → json → status`, confirm the model ID and save. If the image check fails, try text only. Use `tools` for reliable tool calling or `text` for text-only models that can still return JSON.
-4. If using a different runtime, load the model and start its API server. Choose the matching provider below and adjust the port if needed.
-
-| Provider | Default local endpoint |
-| --- | --- |
-| `ollama` | `http://127.0.0.1:11434/v1/chat/completions` |
-| `lmstudio` | `http://127.0.0.1:1234/v1/chat/completions` |
-| `llamacpp` | `http://127.0.0.1:8080/v1/chat/completions` |
-
-### B · Cloud API with OpenAI
-
-1. Obtain approval first. Real requests may send conversation, project context and attached images. Diagnostics use synthetic data and can incur charges. [ChatGPT and API billing are separate](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
-2. Get a project key from the [OpenAI API platform](https://platform.openai.com/api-keys) and a model ID your project can use. Enter the key only in the **API key** field. Keep it out of chats, screenshots and GitHub.
-3. Open **Settings → Assistant and connections… → Model settings…**. Choose `openai`, keep the default endpoint and enter the model ID and key. Alternatively choose `anthropic`, `google`, `deepseek` or `kimi` with that provider’s credentials. Update the model ID when switching providers.
-4. Select `json`, click **Test and list models**, choose a working mode and save. Windows Credential Manager or macOS Keychain stores the key. Leaving it blank later reuses the stored key. To delete it choose **Remove stored API key**.
-
-**Verify A or B** — First confirm the relevant diagnostic passed (for `text`, check `stream` for a text response). Built-in rules can handle simple edits, so a preview alone does not prove the model is connected. Select the sample cabinet, press **Ctrl + K**, type “Make the selected cabinet 50 mm wider. Preview only” and choose **Ask the assistant to propose this change**. Expect a preview from 600 to 650 mm. Discard the proposal after checking. If only command search appears, check that settings were saved and the status bar no longer shows “Assistant · off”.
-
-### C · Connect an external assistant using MCP
-
-1. Open a fresh sample and choose **Settings → Assistant and connections… → Connect an AI client…**. Select a private local folder and explicitly choose **Read only** for the first trial. Keep the project open.
+1. Open a fresh sample and choose **Settings → AI clients… → Connect an AI client…**. Select a private local folder and explicitly choose **Read only** for the first trial. Keep the project open.
 2. Open the generated `FormaMill-connect-…` folder. In a local STDIO client, add a server using the exact `command`, individual `args` and optional `env` from `codex-mcp.toml`. For [Codex](https://developers.openai.com/codex/mcp/), merge its complete `[mcp_servers.formamill]` entry and related settings into `%USERPROFILE%\.codex\config.toml`. Preserve other entries and avoid duplicate sections. Claude Code can use the generated `claude-code.json`.
 3. Reload the client, check that FormaMill tools appear and ask “Read the open FormaMill project and report the cabinet width without changing anything.” Expect **600 mm**. Read-only access can still send data to the client’s provider. Check authorization first.
 4. To edit, pair again with **Read and propose changes**. Review and approve inside FormaMill, then ask the client to submit the approved change. Closing the project or choosing **Disconnect clients** invalidates the pairing. Replace the old entry when pairing again.
 
-Ordinary web chat cannot open a local pairing file. If your client lacks local MCP support, use A or B. Remote access requires administrator setup for HTTPS and OAuth as covered in [the remote guide](docs/agent-remote.md). Keep pairing files private and ports closed. See [the client guide](docs/agent-clients.md) for more clients.
+Ordinary web chat cannot open a local pairing file. Remote access requires administrator setup for HTTPS and OAuth as covered in [the remote guide](docs/agent-remote.md). Keep pairing files private and ports closed. See [the client guide](docs/agent-clients.md) for more clients.
 
-**Connection problems** — For refused connections check the service and port. For unknown models verify the full ID. For 401/403 check key and permissions. For 429 check quotas and rate limits. A model list alone does not verify a proposal. Try the sample.
+**Connection problems** — Check that the project is still open and paired, reload the client, and confirm that the FormaMill tools appear. If a tool reports `NOT_PAIRED` or `NOT_CONNECTED`, pair again and replace the old entry.
 
 </details>
 
-[Design assistant guide (中文)](AI.md) · [Model settings](docs/agent-models.md) · [Client pairing](docs/agent-clients.md) · [Rendering (中文)](docs/rendering.md)
+[AI client guide (中文)](AI.md) · [Client pairing](docs/agent-clients.md) · [Rendering (中文)](docs/rendering.md)
 
 ## Development and verification
 

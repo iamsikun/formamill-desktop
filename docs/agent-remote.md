@@ -98,7 +98,7 @@ python -m formamill.agent_remote worker \
 | `formamill:write` | `resolve` 高亮、`preview`、`commit`、`undo`、`save` |
 | `formamill:artifacts` | `render`、`export_job`、`read_artifact` |
 
-输出任务生成桌面管理的、绑定修订的产物 ID。网页助手使用该配对的 `read_artifact` 读取产物，每次最多读取 64 KiB 的文件内容，数据以 base64 返回。第三方聊天产品如何呈现大文件取决于客户端。路径字段在 relay 输出中移除，工具不接收网页调用者指定的本机路径。
+输出任务生成桌面管理的、绑定修订的产物 ID。网页助手使用该配对的 `read_artifact` 读取产物，每次最多读取 4 MiB，图片以 MCP 图像返回，其他文件以 base64 返回。第三方聊天产品如何呈现大文件取决于客户端。路径字段在 relay 输出中移除，工具不接收网页调用者指定的本机路径。
 
 ## 断开、重试和验证
 

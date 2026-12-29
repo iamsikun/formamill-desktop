@@ -9,7 +9,6 @@ from tempfile import mkdtemp
 
 from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
-from ...render import ASPECTS
 from .render_widgets import ASSETS, photo_font, plain, tr
 
 
@@ -196,38 +195,15 @@ class Composition(Qt.QDialog):
         self.shadow.setChecked(True)
         self.save = Qt.QPushButton(tr("Save composite…", "另存合成图…", "另存合成圖…"))
         self.save.setProperty("primary", True)
-        self.save_room = Qt.QPushButton(tr("Save room…", "另存背景…", "另存背景…"))
-        self.save_room.hide()
-        self.new_room = Qt.QPushButton(tr("New room online…", "在线生成背景…", "線上產生背景…"))
         row.addWidget(self.original)
         row.addWidget(self.shadow)
         row.addStretch()
-        row.addWidget(self.new_room)
-        row.addWidget(self.save_room)
         row.addWidget(self.save)
         col.addLayout(row)
         self.original.toggled.connect(self._fit)
         self.shadow.toggled.connect(self._update)
         self.save.clicked.connect(self._save)
-        self.new_room.clicked.connect(self.describe)
-        self.save_room.clicked.connect(lambda: self._save(room=True))
         self._update()
-
-    def describe(self):
-        from .render_online import RoomRequest
-        ratio = self.hero.width() / self.hero.height()
-        aspect = min(ASPECTS, key=lambda key: abs(ASPECTS[key][0] / ASPECTS[key][1] - ratio))
-        dialog = RoomRequest(self, aspect, self.left)
-        dialog.generated.connect(self._replace)
-        dialog.show()
-
-    def _replace(self, room):
-        self.plate = room
-        self.save_room.show()
-        self.original.setChecked(False)
-        self._reset()
-        self.note.setText(tr("New backdrop ready. Save the room separately if you want to reuse it.",
-                             "新背景已生成。需要重复使用，请在关闭前另存背景。", "新背景已產生。若要重複使用，請在關閉前另存背景。"))
 
     def _reset(self):
         self.centre = (.5, .5)
@@ -272,11 +248,11 @@ class Composition(Qt.QDialog):
         super().resizeEvent(event)
         self._fit()
 
-    def _save(self, *, room=False):
+    def _save(self):
         if self.finish.isActive():
             self._update()
-        title = self.save_room.text() if room else self.save.text()
-        name = self.view + ("-room.png" if room else "-AI.png")
+        title = self.save.text()
+        name = self.view + "-composite.png"
         target, _ = Qt.QFileDialog.getSaveFileName(self, title, name, "PNG (*.png)")
         if target:
             try:
@@ -284,7 +260,7 @@ class Composition(Qt.QDialog):
                 if dest.parent == self.folder.resolve() or dest == self.path.resolve():
                     raise ValueError(tr("Save a separate copy outside the source folder.",
                                         "请在原始渲染文件夹之外另存合成图。", "請在原始算圖資料夾之外另存合成圖。"))
-                save_png(self.plate if room else self.result, dest)
+                save_png(self.result, dest)
                 self.note.setText(str(dest))
             except (ValueError, OSError) as exc:
                 self.note.setText(str(exc))

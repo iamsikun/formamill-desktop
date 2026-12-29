@@ -11,8 +11,8 @@ from time import monotonic
 from uuid import uuid4
 
 from . import models
-from .agent_commands import (VISUAL_COMMANDS, COMMANDS, COMMAND_SCHEMA, HIGH_RISK, ID, TEXT, array, build_candidate, check, choices,
-                             describe_change, number, record, screen_request)
+from .agent_commands import (VISUAL_COMMANDS, COMMANDS, COMMAND_SCHEMA, HIGH_RISK, ID, MAX_COMMANDS, TEXT, array, build_candidate, check, choices,
+                             describe_change, number, record)
 from .domain import DesignError, compile_project, digest, encode, project
 from .render import SCHEMA as RENDER_SCHEMA, settings as render_settings
 
@@ -22,6 +22,7 @@ DOC = {"document": ID}
 BINDING = {**DOC, "project": ID, "revision": ID, "sequence": number(0, 2**53 - 1)}
 PROPOSAL = {"proposal": ID}
 DRAFTS, DRAFT_LIMIT = 10, 30              # small pictures per approval: usual, and the most a client may ask for
+READ_LIMIT = 4 * 1024 * 1024             # artifact bytes in one read
 KEY = {"idempotency_key": ID}
 OUTPUT = {
     "type": "object", "required": ["ok"], "properties": {
@@ -33,7 +34,8 @@ OUTPUT = {
 TOOLS = {
     "capabilities": ("List tool versions, units and connection permissions.", record({}), True),
     "documents": ("List connected live projects. Use their document IDs, not filenames.", record({}), True),
-    "create_project": ("Create a new native draft from the trusted desktop.", record(
+    "create_project": ("Create and open a new project, then keep working in it on this connection. template is blank, or sample for a small "
+                       "finished example. Requires approval in FormaMill and an identical retry. Returns the new project's binding.", record(
         {"label": TEXT, "template": choices("blank", "sample")}), False),
     "command_schema": ("Read the exact argument schema for one preview command.", record({"action": choices(*COMMANDS)}), True),
     "summary": ("Read a live project's revision, instances, sizes in um, and linked definitions.", record(DOC), True),
@@ -44,8 +46,8 @@ TOOLS = {
     "review": ("Verify native geometry and list engineering review issues.", record(DOC), True),
     "bill": ("Read the verified reference board inventory and purchasing lines.", record(DOC), True),
     "quote": ("Estimate a draft PHP quotation with the project's current rate table.", record(DOC), True),
-    "preview": ('Preview a typed batch against a binding from summary. Example command: {"action":"AdjustDimension","target":"cabinet-id","field":"width","value":5,"unit":"cm"}. Use command_schema for exact fields. Changes require approval in FormaMill.', record(
-        {**BINDING, "commands": array(COMMAND_SCHEMA, 1, 16)}), False),
+    "preview": ('Preview a typed batch, up to a whole room at once, against a binding from summary. Example command: {"action":"AdjustDimension","target":"cabinet-id","field":"width","value":5,"unit":"cm"}. Use command_schema for exact fields. Changes require approval in FormaMill.', record(
+        {**BINDING, "commands": array(COMMAND_SCHEMA, 1, MAX_COMMANDS)}), False),
     "commit": ("Apply the exact proposal once after approval in the FormaMill Dock. Reuse the key on a retry.", record({**PROPOSAL, **KEY}), False),
     "discard": ("Discard your own outstanding preview.", record(PROPOSAL), False),
     "operation_status": ("Look up an operation by idempotency key or output task ID. Check this after a lost response.", record({"operation": ID}), True),
@@ -63,18 +65,19 @@ TOOLS = {
              "measured facts: burnt or black areas, share of the product, items through cabinets, blocked doors. Optional commands "
              "are tried on a copy and change nothing. One desktop approval covers a limited number of drafts for this connection. "
              "Poll operation_status, then read_artifact on the -labels.jpg. Improve at most three times, keep the better round, "
-             "then use preview.", record(BINDING, {"commands": array({"type": "object"}, 1, 16), "settings": RENDER_SCHEMA,
+             "then use preview.", record(BINDING, {"commands": array({"type": "object"}, 1, MAX_COMMANDS), "settings": RENDER_SCHEMA,
                                                     "drafts": number(1, DRAFT_LIMIT)}), False),
     "cancel": ("Request cancellation of an output task started by this session.", record({"operation": ID}), False),
-    "read_artifact": ("Read a revision-bound artifact in 64 KiB base64 chunks. Never accepts filesystem paths.", record(
-        {"artifact": ID}, {"offset": number(0, 2**53 - 1)}), True),
+    "read_artifact": ("Read a revision-bound artifact whole, up to 4 MiB in one call; continue at next_offset for a larger one. A picture "
+                      "comes back as an image. Never accepts filesystem paths.", record(
+        {"artifact": ID}, {"offset": number(0, 2**53 - 1), "length": number(1, READ_LIMIT)}), True),
 }
 
 
-def tool_catalog(*, include_local=False):
+def tool_catalog():
     return [{"name": name, "description": description, "inputSchema": deepcopy(schema),
              "outputSchema": deepcopy(OUTPUT), "read_only": read} for name, (description, schema, read) in TOOLS.items()
-            if include_local or name != "create_project"]
+            ]
 
 
 def success(data):
@@ -110,6 +113,13 @@ class LiveDocument:
 
 
 @dataclass
+class ClientScope:
+    """What one paired client may reach: the documents it was paired with or allowed to create."""
+    write: bool
+    documents: dict = field(default_factory=dict)          # {document: project ID}
+
+
+@dataclass
 class Proposal:
     owner: str
     binding: dict
@@ -118,8 +128,6 @@ class Proposal:
     expires: float
     approved: bool = False
     before: dict | None = None           # the project the preview was built from
-    turns: list | None = None            # the user's words that authorized a model-written plan
-    measurements: object = None
 
 
 class Journal:
@@ -256,18 +264,24 @@ class Service:
     def closed(self, native):
         state = self.docs.pop(self.host.name(native), None)
         if state:
-            for owner, (document, _, _) in list(self.clients.items()):
-                if state.document == document:
+            for owner, scope in list(self.clients.items()):
+                if scope.documents.pop(state.document, None) and not scope.documents:
                     self.revoke(owner)
             for pid, proposal in list(self.proposals.items()):
                 if proposal.binding["document"] == state.document:
                     del self.proposals[pid]
 
-    def grant(self, owner, document, *, write=True):
+    def grant(self, owner, document=None, *, write=True):
+        """Pair a client. Without a document it can only ask to create a project."""
+        if document is None:
+            if owner == LOCAL:
+                raise ValueError("Pair a client.")
+            self.clients[owner] = ClientScope(write)
+            return
         state = next((state for state in self.docs.values() if state.document == document), None)
         if owner == LOCAL or state is None or not state.project_id:
             raise ValueError("Pair a current live project.")
-        self.clients[owner] = document, write, state.project_id
+        self.clients[owner] = ClientScope(write, {document: state.project_id})
 
     def revoke(self, owner):
         self.clients.pop(owner, None)
@@ -281,7 +295,7 @@ class Service:
         if owner == LOCAL:
             return
         scope = self.clients.get(owner)
-        if scope is None or (document is not None and scope[0] != document) or (write and not scope[1]):
+        if scope is None or (document is not None and document not in scope.documents) or (write and not scope.write):
             raise ToolError("ACCESS_DENIED", "Connect this client to the current project with the required permissions.")
 
     def _available(self):
@@ -299,7 +313,7 @@ class Service:
             if state.document != document:
                 continue
             binding = state.binding(p)
-            if owner != LOCAL and self.clients[owner][2] != p["id"]:
+            if owner != LOCAL and self.clients[owner].documents[document] != p["id"]:
                 raise ToolError("ACCESS_DENIED", "Pair the current project again.")
             if bound and (self.host.active() != state.native or any(binding[k] != args[k] for k in BINDING)):
                 raise ToolError("STALE_DOCUMENT", "The active project changed. Read it again and request a new preview.", True)
@@ -332,7 +346,10 @@ class Service:
 
     def authorize_action(self, owner, name, args):
         """Trusted host only; consumes the grant on the next exact request."""
-        self._find(owner, args, bound=True)
+        if name == "create_project":
+            self._allow(owner, write=True)
+        else:
+            self._find(owner, args, bound=True)
         if name == "look":               # a budget for this connection, so a search does not need thirty approvals
             self._budget(owner, min(args.get("drafts", DRAFTS), DRAFT_LIMIT))
             return
@@ -353,7 +370,7 @@ class Service:
         """One draft of the design, or of a copy with ``commands`` applied. The project is never written."""
         compiled = self._verify(state.native, render=True)
         if "commands" in args:
-            check(array(COMMAND_SCHEMA, 1, 16), args["commands"])
+            check(array(COMMAND_SCHEMA, 1, MAX_COMMANDS), args["commands"], "commands")
             if any(cmd["action"] in HIGH_RISK for cmd in args["commands"]):
                 raise ToolError("ACCESS_DENIED", "Change the manufacturing scope in FormaMill itself.")
             _, after, _ = build_candidate(p, args["commands"])
@@ -384,16 +401,13 @@ class Service:
             self.on_authorize(owner, name, deepcopy(args))
         raise ToolError("APPROVAL_REQUIRED", "Review this action in the FormaMill Dock, then retry.", True)
 
-    def _preview(self, owner, args, *, source="tool", measurements=None, turns=None):
+    def _preview(self, owner, args, *, source="tool"):
         state, p, binding = self._find(owner, args, bound=True)
         risky = sorted({cmd["action"] for cmd in args["commands"] if cmd.get("action") in HIGH_RISK})
         if risky and owner != LOCAL:
             raise ToolError("ACCESS_DENIED", "Change the manufacturing scope in FormaMill itself.")
-        if measurements is not None or turns is not None:
-            # A model wrote these commands. Only the user's own words can authorize them.
-            screen_request(turns, args["commands"])
         self._verify(state.native)
-        candidate, after, changes = build_candidate(p, args["commands"], allowed_measurements=measurements)
+        candidate, after, changes = build_candidate(p, args["commands"])
         blockers = [row for key in ("added", "worsened") for row in changes["issues"][key] if row["severity"] == "error"]
         pid = uuid4().hex
         public = {"proposal": pid, "binding": binding, "after_revision": after["revision"],
@@ -411,15 +425,13 @@ class Service:
         self.proposals = {k: v for k, v in self.proposals.items() if monotonic() < v.expires}
         if len(self.proposals) >= 100:
             raise ToolError("TOO_MANY_PREVIEWS", "Discard unused previews and try again.", True)
-        self.proposals[pid] = Proposal(owner, binding, candidate, public, monotonic() + 900, before=deepcopy(p),
-                                       turns=list(turns) if turns is not None else None, measurements=measurements)
+        self.proposals[pid] = Proposal(owner, binding, candidate, public, monotonic() + 900, before=deepcopy(p))
         visible = self.on_preview(owner, deepcopy(public)) if self.on_preview else None
         return {**deepcopy(public), **({"preview_image": visible} if visible else {})}
 
-    def preview_local(self, binding, commands, *, measurements=None, turns=None):
-        """Preview desktop commands. Pass the user's turns for any model-written plan."""
-        return self._preview(LOCAL, {**binding, "commands": commands}, source="desktop_chat",
-                             measurements=measurements, turns=turns)
+    def preview_local(self, binding, commands):
+        """Preview the desktop's own commands: a one-click fix or a customer's choice."""
+        return self._preview(LOCAL, {**binding, "commands": commands}, source="desktop")
 
     # ------------------------------------------------------------------ review support for the desktop interface
     def consequences(self, pid):
@@ -481,11 +493,9 @@ class Service:
         """The operation receipt for an approved proposal (an external client's result), or None while waiting."""
         return self.journal.find_proposal(owner, pid)
 
-    def repreview(self, pid, commands, *, edited=False):
+    def repreview(self, pid, commands):
         """A new validated proposal from an existing one: a subset of its steps, or values the user edited.
-
-        A subset of a model-written plan is screened against the same user words and measurements. Values the user
-        typed are the user's own request and preview as desktop commands. The original proposal is discarded."""
+        The original proposal is discarded."""
         item = self.proposals.get(pid)
         if item is None or item.owner != LOCAL:
             raise ToolError("PROPOSAL_NOT_FOUND", "Only a current desktop proposal can be revised.", True)
@@ -493,10 +503,7 @@ class Service:
             raise ToolError("INVALID_INPUT", "Keep at least one step.")
         native = self.host.active()
         binding = self.bind(native)
-        turns = None if edited else item.turns
-        measurements = None if edited else item.measurements
-        result = self._preview(LOCAL, {**binding, "commands": commands}, source=item.public["source"],
-                               measurements=measurements, turns=turns)
+        result = self._preview(LOCAL, {**binding, "commands": commands}, source=item.public["source"])
         self.proposals.pop(pid, None)
         return result
 
@@ -589,6 +596,9 @@ class Service:
                 "position_um": item["origin"], "quarter_turns": item["turn"], "mirrored": item["mirror"],
                 "family": definition["family"], "shelves_um": definition["shelves"],
                 "doors": definition["doors"], "drawers": definition["drawers"],
+                "material": definition["material"], "front_material": definition["front_material"],
+                **{k: definition[k] for k in ("dividers", "shelf_bays", "rails", "drawer_zone", "corner", "hardware_models")
+                   if k in definition},
                 **({"fittings": definition["fittings"]} if "fittings" in definition else {}),
                 "size_um": {k: definition[k] for k in ("width", "depth", "height", "thickness")},
                 "linked": [k for k, v in p["instances"].items() if k != iid and v["definition"] == item["definition"]]}
@@ -621,31 +631,35 @@ class Service:
         if name == "capabilities":
             self._allow(owner)
             return {"protocol_version": VERSION, "geometry_unit": "um", "length_input_units": ["mm", "cm", "in"],
-                    "scope": "local" if owner == LOCAL else {"document": self.clients[owner][0], "write": self.clients[owner][1]},
-                    "tools": tool_catalog(include_local=owner == LOCAL)}
+                    "scope": "local" if owner == LOCAL else {"documents": sorted(self.clients[owner].documents), "write": self.clients[owner].write},
+                    "tools": tool_catalog()}
         self._allow(owner)
         if name == "create_project":
-            if owner != LOCAL:
-                raise ToolError("ACCESS_DENIED", "Create or open a project in FormaMill, then pair the assistant.")
+            self._allow(owner, write=True)
+            self._authorize(owner, name, args)
             if args["template"] == "sample":
                 from .fixtures import syn_box
                 draft = syn_box()
             else:
                 draft = project(f"job-{uuid4().hex[:10]}", args["label"])
                 draft["classification"] = "proposed"
-            return self.bind(self.host.create(draft))
+            binding = self.bind(self.host.create(draft))
+            if owner != LOCAL:           # the same connection goes on in the project it was allowed to create
+                self.clients[owner].documents[binding["document"]] = binding["project"]
+            return {**binding, "label": draft["label"]}
         if name == "command_schema":
             required, optional = COMMANDS[args["action"]]
             schema = record({"action": choices(args["action"]), **required}, optional)
             if args["action"] not in VISUAL_COMMANDS:
                 return {"schema": schema}
             # The catalogue is read on demand, so it costs an agent nothing until it designs something visual.
-            p = next((p for state, p in self._available() if owner != LOCAL and self.clients[owner][0] == state.document
-                      or owner == LOCAL and self.host.active() == state.native), None)
+            # Models imported into the project on screen are listed too.
+            p = next((p for state, p in self._available() if self.host.active() == state.native
+                      and (owner == LOCAL or state.document in self.clients[owner].documents)), None)
             return {"schema": schema, "guide": models.guide(p)}
         if name == "documents":
             return {"documents": [{**state.binding(p), "label": p["label"], "active": self.host.active() == state.native}
-                                  for state, p in self._available() if owner == LOCAL or (self.clients[owner][0] == state.document and self.clients[owner][2] == p["id"])]}
+                                  for state, p in self._available() if owner == LOCAL or self.clients[owner].documents.get(state.document) == p["id"]]}
         if name == "preview":
             return self._preview(owner, args)
         if name == "commit":

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6 import QtCore
 
-from .agent_credentials import secret_names
+from .environment import secret_names
 
 PACKAGE = Path(__file__).resolve().parents[1]
 

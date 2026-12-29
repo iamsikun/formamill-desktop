@@ -17,7 +17,7 @@ def _cabinets(rows):
     directions, boxes = {}, {}
     for r in rows:
         name = r["module_id"]
-        if r["role"] == "side-L":
+        if r["role"] in ("side-L", "side-R"):
             directions[name] = r["axes"][1][:2]
         lo, hi = boxes.setdefault(name, ([float("inf")] * 3, [-float("inf")] * 3))
         for i, start in enumerate(r["origin"]):

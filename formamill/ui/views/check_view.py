@@ -310,9 +310,8 @@ class CheckDetail(Qt.QScrollArea):
         elif group["kind"] == "missing":
             actions.body.addSpacing(6)      # clear of the primary button above (its styled height exceeds its hint)
             actions.body.addWidget(label(ui_text("check.no_fix"), "hint", wrap=True))
-        if getattr(self.c.shell, "palette", None) and self.c.shell.assistant.config() is not None:
-            actions.body.addWidget(button(ui_text("check.ask"), link=True, tone="prop", callback=lambda: self.c.shell.palette.open(
-                ask=True, text=f"{group['label']}: {', '.join(group['cabinets'])}")))
+        actions.body.addWidget(button(ui_text("check.ask"), link=True, tone="prop", callback=lambda: self.c.shell.copy_request(
+            f"{group['label']} ({group['code']}): {', '.join(group['cabinets'])}")))
         self.layout_.addWidget(actions)
         engineers = Section(ui_text("check.engineers"))
         engineers.row(ui_text("check.code"), label(group["code"], "mono", selectable=True))

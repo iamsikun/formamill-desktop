@@ -32,6 +32,7 @@ _ROLES = {
     "back": "背板", "toe": "踢脚板", "board": "板件", "front": "前板",
     "left": "左侧板", "right": "右侧板", "glass": "玻璃",
     "inner-front": "内前板", "inner-back": "内后板",
+    "mid": "固定层板", "end-L": "左端板", "back-2": "左背板", "toe-2": "左踢脚板", "blind-panel": "转角封板",
 }
 _DOOR_COMPONENTS = dict(left="左竖框", right="右竖框", top="上横框", bottom="下横框", glass="玻璃")
 
@@ -65,6 +66,8 @@ def board_label(role):
     if kind == "shelf":
         number = suffix.removeprefix("s")
         return f"{local('Shelf', '层板')} {number if number.isdecimal() else suffix}"
+    if kind in {"divider", "rail"}:
+        return f"{local(kind, '中立板' if kind == 'divider' else '挂衣杆')} {suffix[1:]}"
     if kind in {"drawer", "door"}:
         number, _, component = suffix.partition("-")
         name = "抽屉" if kind == "drawer" else "门板"

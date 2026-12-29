@@ -1,5 +1,4 @@
-"""The Activity tab: your edits, the assistant's turns and proposals, and external clients' requests in one list,
-filterable; a multi-step plan shows its steps with checkboxes; a waiting client request has a Review button."""
+"""The Activity tab: your edits and connected AI clients' requests in one list, filterable; a waiting client request has a Review button."""
 from __future__ import annotations
 
 from PySide6 import QtCore, QtWidgets as Qt
@@ -17,7 +16,7 @@ class ActivityView(Qt.QWidget):
         outer = Qt.QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(6)
-        self.filter = Segmented([("all", ""), ("assistant", ""), ("edits", "")], "all")
+        self.filter = Segmented([("all", ""), ("clients", ""), ("edits", "")], "all")
         self.filter.setObjectName("FMActivityFilter")
         self.filter.changed.connect(lambda f: (setattr(self, "mode", f), self.refresh()))
         self.mode = "all"
@@ -59,7 +58,7 @@ class ActivityView(Qt.QWidget):
             head.addStretch(1)
             head.addWidget(label(act.time_label(entry), "hint"))
             lay.addLayout(head)
-            body = label(act.row_text(entry, lang), None, "prop" if entry.kind == "proposal" else None, wrap=True)
+            body = label(act.row_text(entry, lang), None, "prop" if entry.kind == "client" else None, wrap=True)
             body.setProperty("user_data", act.is_conversation(entry))
             lay.addWidget(body)
             if entry.revision:

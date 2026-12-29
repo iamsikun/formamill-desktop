@@ -17,7 +17,7 @@ add({
     "vis.finishes": ("Finishes", "饰面", "飾面"), "vis.finish": ("Finish", "饰面", "飾面"),
     "vis.default": ("From material", "随材质", "隨材質"),
     "vis.items": ("Decor and appliances", "软装与电器", "軟裝與電器"), "vis.items.none": ("None yet", "尚无", "尚無"),
-    "vis.items.hint": ("Add them from the Library or ask the assistant. They stay out of the cut list.",
+    "vis.items.hint": ("Add them from the Library or through a connected AI client. They stay out of the cut list.",
                        "可从柜体库添加或请助手布置，不计入拆单。", "可從櫃體庫加入或請助手佈置，不計入拆單。"),
     "vis.turn": ("Turn", "旋转角度", "旋轉角度"), "vis.scale": ("Size", "大小", "大小"),
     "vis.remove": ("Remove", "删除", "刪除"),

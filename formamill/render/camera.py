@@ -1,11 +1,12 @@
 """Fit the actual displayed parts. Local +Y points into the dominant cabinet run."""
 from __future__ import annotations
 
-from collections import Counter
 from itertools import product
 import math
 
 import numpy as np
+
+from ..staging import facing
 
 
 def corners(row):
@@ -33,21 +34,7 @@ class Layout:
             raise ValueError("Choose an existing module or part.")
         self.rows = self.framed if isolate else rows
         modules = {r["module_id"] for r in self.framed}
-        directions = Counter()
-        for r in rows:
-            if r["module_id"] in modules and r["role"] == "side-L":
-                directions[tuple(r["axes"][1])] += r["finished"][0]
-        if not directions:
-            for r in self.framed:
-                if r["role"] == "board" and r["axes"][2][2] == 0:
-                    directions[tuple(-n for n in r["axes"][2])] += r["finished"][1]
-        dx, dy, _ = directions.most_common(1)[0][0] if directions else (0, 1, 0)
-        opposed_x = (1, 0, 0) in directions and (-1, 0, 0) in directions
-        opposed_y = (0, 1, 0) in directions and (0, -1, 0) in directions
-        if not focus and opposed_x and not opposed_y and any(v[1] for v in directions):
-            dx, dy = 0, 1 if directions[0, 1, 0] >= directions[0, -1, 0] else -1
-        elif not focus and opposed_y and not opposed_x and any(v[0] for v in directions):
-            dx, dy = 1 if directions[1, 0, 0] >= directions[-1, 0, 0] else -1, 0
+        dx, dy, self.corner = facing(rows, modules, focus)
         if aisle:
             dx, dy = aisle.direction
         if canvas:
@@ -72,7 +59,6 @@ class Layout:
         self.modules = {}
         for row in self.rows:
             self.modules.setdefault(row["module_id"], []).append(row)
-        self.corner = len(directions) > 1
 
     def bounds(self, rows):
         points = np.vstack([self.points[r["part_id"]] for r in rows])
@@ -101,7 +87,7 @@ class Layout:
             else:
                 centre[1] = lo[1]
             return centre, 0.
-        inward = {r["module_id"]: self.axes @ r["axes"][1] for r in self.rows if r["role"] == "side-L"}
+        inward = {r["module_id"]: self.axes @ r["axes"][1] for r in self.rows if r["role"] in ("side-L", "side-R")}
         opaque_doors = {key for key, rows in self.modules.items()
                         if any(r["role"].startswith("door-") for r in rows)
                         and not any(r["material"] == "REF_GLASS_6" for r in rows)}

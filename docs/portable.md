@@ -37,7 +37,7 @@ Up to Preview 4 they were packaged differently: Windows shipped a reduced engine
 - The app folders match: `engine/`, `site/` and `root/`, inside `FormaMill.app/Contents/Resources` on a Mac.
 - Tests fail if the two systems would ship different contents or library versions.
 
-What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS).
+What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS).
 
 | macOS package | Preview 4 | Preview 5 |
 | --- | ---: | ---: |

@@ -19,10 +19,12 @@ class ShelfDiagram(Qt.QWidget):
     """The cabinet's inside seen from the front. Drag a shelf; release emits ``moved(shelf, height_um)``."""
     moved = QtCore.Signal(str, int)
 
-    def __init__(self, width_um, height_um, thickness_um, shelves, parent=None):
+    def __init__(self, width_um, height_um, thickness_um, shelves, parent=None, *, dividers=(), rails=(), bays=None):
         super().__init__(parent)
         self.width_um, self.height_um, self.thickness_um = width_um, height_um, thickness_um
         self.shelves = dict(shelves)
+        self.dividers, self.rails = list(dividers), list(rails)
+        self.bays = bays or {}
         self.drag = None
         self.setMinimumHeight(132)
         self.setMouseTracking(True)
@@ -48,12 +50,22 @@ class ShelfDiagram(Qt.QWidget):
         p.drawRect(frame)
         t = self.thickness_um * scale
         p.drawRect(frame.adjusted(t, t, -t, -t))
+        for _, x in self.dividers:
+            p.drawRect(QtCore.QRectF(frame.left() + x * scale, frame.top() + t, t, frame.height() - 2 * t))
+        edges = [self.thickness_um, *(v for _, x in self.dividers for v in (x, x + self.thickness_um)), self.width_um - self.thickness_um]
+        for _, z, bay in self.rails:
+            a, b = (edges[2 * bay - 2], edges[2 * bay - 1]) if bay else (edges[0], edges[-1])
+            y = frame.bottom() - z * scale
+            p.setPen(_pen("text2", 3))
+            p.drawLine(QtCore.QPointF(frame.left() + a * scale + 2, y), QtCore.QPointF(frame.left() + b * scale - 2, y))
         p.setFont(theme.ui_font(10))
         for key, z in sorted(self.shelves.items(), key=lambda kv: kv[1]):
             y = self._y(self.drag[1] if self.drag and self.drag[0] == key else z)
             active = self.drag and self.drag[0] == key
             p.setPen(_pen("prop" if active else "sel", 2.4))
-            p.drawLine(QtCore.QPointF(frame.left() + t, y), QtCore.QPointF(frame.right() - t, y))
+            bay = self.bays.get(key, 0)
+            a, b = (edges[2 * bay - 2], edges[2 * bay - 1]) if bay else (edges[0], edges[-1])
+            p.drawLine(QtCore.QPointF(frame.left() + a * scale, y), QtCore.QPointF(frame.left() + b * scale, y))
             p.setPen(_pen("prop_ink" if active else "text2"))
             value = self.drag[1] if active else z
             p.drawText(QtCore.QPointF(frame.right() + 2 - 44, y - 3), f"{format_length(value)}")
