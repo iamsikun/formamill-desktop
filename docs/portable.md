@@ -4,7 +4,13 @@
 
 Both downloads are Preview 5, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview5). Preview 5 changes how the Mac app is packaged. The design features are those of Preview 4.
 Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
-Use the **SHA256SUMS.txt attached to each release** to check its file. The installer and checksums in the repository root belong to Preview 1.
+Use the **SHA256SUMS.txt attached to each release** to check its file.
+
+Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 December 2026, which gave its commits new IDs. The package names the earlier one; the files are the same:
+
+| Package | Commit named in the package | Same files in this repository |
+| --- | --- | --- |
+| Preview 5 | `2661238f4ff7044ff53e721c6682b9c420294cff` | `8c2f489e6f0254da3d6b32c610cc3fad61ed984b` |
 
 ## Space and compatibility
 

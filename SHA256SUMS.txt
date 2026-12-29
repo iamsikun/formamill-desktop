@@ -1,3 +1,0 @@
-81a03a34fc5a7c89c128c8bde4926715bae957f7a3b0cbb4f6365c75e24c3aee  Install-FormaMill.cmd
-303c32135118c3b81d261c2e4f0ef39a784e40037768dde368bf30a5a2cb8a84  FormaMill-Windows-x64.zip
-4828741fc91ee37fafcdb97a1abacb18b04ba451ac4372d9ff7a7349b36f4d6d  FreeCAD_1.1.4-Windows-x86_64-py311.7z
