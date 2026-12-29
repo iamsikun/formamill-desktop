@@ -104,6 +104,7 @@ class ShareWindow(JobWindow):
                                                  "请先为工程添加房间，可请助手完成。", "請先為工程加入房間，可請助手完成。"))
         form.addWidget(section(tr("Also show", "同时显示", "同時顯示")))
         self.apart = self._check(form, tr("Take the furniture apart", "可拆开家具查看", "可拆開家具檢視"), False)
+        self.measure = self._check(form, tr("Visitors can measure sizes", "访客可测量尺寸", "訪客可測量尺寸"), False)
         self.names = self._check(form, tr("Part names and sizes", "板件名称与尺寸", "板件名稱與尺寸"), False)
         self.price = self._check(form, tr("Draft price", "草稿报价", "草稿報價"), False)
         priced = float(self._quote()["priced_subtotal_php"]) > 0
@@ -142,6 +143,7 @@ class ShareWindow(JobWindow):
         self.living.setVisible(not tour)
         self.story.setVisible(tour)
         self.apart.setVisible(tour)
+        self.measure.setVisible(tour)
         self.poster.setText(tr("Light is prepared once, then the file works offline on a phone or computer.",
                                "光线只需计算一次。生成的文件可在手机或电脑上离线打开。",
                                "光線只需計算一次。產生的檔案可在手機或電腦上離線開啟。"))
@@ -176,13 +178,13 @@ class ShareWindow(JobWindow):
         slots = [k for k, box in self.repaint.items() if box.isChecked()]
         job["repaint"] = slots
         if mode == "tour":
-            job.update(folder=True, apart=self.apart.isChecked())
+            job.update(folder=True, apart=self.apart.isChecked(), measure=self.measure.isChecked())
         else:
             job.update(xray=self.xray.isChecked(), around=self.around.isEnabled() and self.around.isChecked())
         if self.price.isEnabled() and self.price.isChecked():
             job["note"] = self.note()
         if (slots or mode == "tour") and self.answer.isChecked():
-            rows = offer.targets(self.compiled, self.recipe, slots, file_language())
+            rows = offer.targets(self.compiled, self.recipe, slots, file_language(), library=mode == "tour")
             job["offer"] = offer.make(self.binding, rows, offer.key(self.studio.keys))
         return job
 

@@ -23,6 +23,11 @@ const W = Object.fromEntries(Object.entries({
   say: ["Type “evening”, “walnut” or a place", "输入“傍晚”、饰面或位置名称", "輸入「傍晚」、飾面或位置名稱"],
   unknown: ["This file understands light, finishes, places and “tour”.", "可输入灯光、饰面、位置或“漫游”。", "可輸入燈光、飾面、位置或「漫遊」。"],
   asked: ["Sent to your designer.", "已发给设计师。", "已傳給設計師。"], end: ["End of the tour. Walk wherever you like.", "漫游结束，可自由走动。", "漫遊結束，可自由走動。"],
+  sides: ["Before and after", "前后对比", "前後對比"], closer: ["Look closer", "近看", "近看"], original2: ["As designed", "原设计", "原設計"], chosen: ["Your choice", "您的选择", "您的選擇"],
+  order: ["Available to order", "可订购", "可訂購"], idea: ["Visual idea only", "仅为效果示意", "僅為效果示意"],
+  person: ["Person for scale, 1.70 m", "人物比例，1.70 米", "人物比例，1.70 公尺"], tape: ["Measure", "测量", "測量"], tape1: ["Click two points in the room.", "请点击房间中的两个点。", "請點選房間中的兩個點。"],
+  tape2: ["Click the second point.", "请点击第二个点。", "請點選第二個點。"], about: ["For orientation only. Measure on site before ordering.", "仅供参考，下单前请现场测量。", "僅供參考，下單前請現場測量。"],
+  sound: ["Quiet room sound", "轻微环境声", "輕微環境聲"], decor: ["Vases, bowls and books are decoration and not included.", "花瓶、碗和书籍仅为装饰，不包含在内。", "花瓶、碗和書籍僅為裝飾，不包含在內。"],
   room: ["The room. Drag to look around, use the arrow keys to walk.", "房间。拖动环视，用方向键走动。", "房間。拖曳環視，用方向鍵走動。"], plan: ["Floor plan", "平面图", "平面圖"],
 }).map(([k, v]) => [k, v[LANG]]));
 
@@ -32,27 +37,30 @@ const DAY = D.moods[0].levels, EVE = (D.moods[1] || D.moods[0]).levels, two = D.
 const HAS = ["daylight", "ceiling", "cabinet"].map(k => "L" + k in D.blobs);
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const S = {x: 0, y: 0, z: D.room[2] + 1.55, yaw: 0, pitch: -5, fov: 60, w: [...DAY], fin: D.surfaces.map(() => -1), photo: true, k: 0, place: -1, path: null,
-  vx: 0, vy: 0, vyaw: 0, vpitch: 0, keys: new Set, tour: null, hold: false, glow: 0, warm: 0, apart: 0, notes: [], pinning: false};
+  vx: 0, vy: 0, vyaw: 0, vpitch: 0, keys: new Set, tour: null, hold: false, glow: 0, warm: 0, apart: 0, notes: [], pinning: false, zoom: 60, cut: null, person: null, tape: null, sound: null, ao: !matchMedia("(pointer:coarse)").matches, slow: 0};
 let need = true, last = 0, still = 0, ready = false;
 
 /* ---------- shaders ---------- */
 const COMMON = `#version 300 es
 precision highp float;precision highp sampler2DArray;precision highp sampler2D;
-uniform sampler2DArray LM;uniform sampler2D RD,RC,RB,SKY,T,TX,PH0,PH1;uniform vec3 eye,ls,rs,w1,w0a,w0b;uniform float sky,expo,mood,pk;uniform vec3 pe,pf,pr,pu;uniform vec2 has;uniform vec4 at[16];uniform vec3 lo,hi;
+uniform sampler2DArray LM;uniform sampler2D RD,RC,RB,SKY,T,TX,PH0,PH1;uniform vec3 eye,ls,rs,w1,w0a,w0b;uniform float sky,expo,mood,pk;uniform vec3 pe,pf,pr,pu;uniform vec2 has;uniform vec4 at[16];uniform vec3 lo,hi;uniform float win;
+/* The view outside is held back only as far as it is too bright, so an evening window is not black. */
+float held(float x){return x*min(1.,win/max(x,1e-3));}
 vec3 enc(vec3 x){return mix(12.92*x,1.055*pow(max(x,vec3(1e-9)),vec3(1./2.4))-.055,step(.0031308,x));}
 vec3 dec(vec3 x){return mix(x/12.92,pow((x+.055)/1.055,vec3(2.4)),step(.04045,x));}
 vec3 curve(vec3 x){x*=.72;return (x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);}
 vec3 undo(vec3 y){y=min(y,vec3(.985));vec3 a=2.51-2.43*y,b=.03-.59*y,c=-.14*y;return (-b+sqrt(max(b*b-4.*a*c,0.)))/(2.*a)/.72;}
 vec2 oct(vec3 d){d/=abs(d.x)+abs(d.y)+abs(d.z);float t=max(-d.z,0.);return (d.xy+vec2(d.x>=0.?t:-t,d.y>=0.?t:-t))*.5+.5;}
 vec3 sq(vec3 c){return pow(c,vec3(2.2));}
+vec3 hdr(vec3 c){c=min(pow(c,vec3(2.2)),vec3(.98));return c/(1.-c);}
 vec3 show(vec3 c){float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));return enc(clamp(curve(max(c,0.)),0.,1.))+(n-.5)/255.;}
 vec3 skyc(vec3 d,vec3 w){return sq(texture(SKY,oct(d)).rgb)*sky*w.x*expo;}
-/* Reflections: the two nearest of 16 small all-round pictures, bent to the walls of the room. */
+/* Reflections: the two nearest of 16 small all-round pictures, bent to the walls of the room. One sharp sheet, two soft ones beside it. */
 void probe(vec3 p,vec3 r,float level,out vec3 a,out vec3 b,out vec3 c){
   a=b=c=vec3(0);vec3 inv=1./r,q=max((lo-p)*inv,(hi-p)*inv);float t=max(min(q.x,min(q.y,q.z)),.1);vec3 h=p+r*t;float b0=0.,b1=0.;int i0=0,i1=0;
   for(int i=0;i<16;i++){vec3 e=at[i].xyz-p;float g=1./(dot(e,e)*dot(e,e)+.02);if(g>b0){b1=b0;i1=i0;b0=g;i0=i;}else if(g>b1){b1=g;i1=i;}}
-  for(int k=0;k<2;k++){int i=k==0?i0:i1;float g=(k==0?b0:b1)/(b0+b1);vec2 u=clamp(oct(normalize(h-at[i].xyz)),.006,.994);u=vec2((level+u.x)/3.,(float(i)+u.y)/16.);
-    a+=g*sq(texture(RD,u).rgb);b+=g*sq(texture(RC,u).rgb);c+=g*sq(texture(RB,u).rgb);}
+  for(int k=0;k<2;k++){int i=k==0?i0:i1;float g=(k==0?b0:b1)/(b0+b1);float e=level<.5?.002:.006;vec2 u=(vec2(i%4,i/4)+clamp(oct(normalize(h-at[i].xyz)),e,1.-e))*.25;u=level<.5?vec2(u.x*.75,u.y):vec2(.75+u.x*.25,(u.y+level-1.)/3.);
+    a+=g*hdr(textureLod(RD,u,0.).rgb);b+=g*hdr(textureLod(RC,u,0.).rgb);c+=g*hdr(textureLod(RB,u,0.).rgb);}
   a*=rs.x;b*=rs.y;c*=rs.z;}
 /* Where a point of the room lies in the photo taken here. z fades out at the photo's edge. */
 vec3 photo(vec3 p){vec3 d=p-pe;float z=dot(d,pf);vec2 q=vec2(dot(d,pr),dot(d,pu))/max(z,1e-4)/vec2(1.3,.78);
@@ -63,7 +71,11 @@ const VS = `#version 300 es
 layout(location=0)in vec4 p;layout(location=1)in vec3 n;layout(location=2)in vec2 u;layout(location=3)in vec2 a;layout(location=4)in vec4 b0;layout(location=5)in vec4 b1;layout(location=6)in vec4 b2;
 uniform mat4 m;uniform vec3 plo,psp;uniform vec4 ur;${MOVE}out vec2 U,A;out vec3 W,N;out vec4 X,Y,Z;flat out float I;
 void main(){W=plo+p.xyz*psp+away(p.w);N=n;U=ur.xy+u*ur.zw;A=a;X=b0;Y=b1;Z=b2;I=p.w*65535.;gl_Position=m*vec4(W,1);}`;
-const FS = COMMON + `in vec2 U,A;in vec3 W,N;in vec4 X,Y,Z;flat in float I;uniform vec4 col;uniform vec3 srf;uniform float cut,idn,glow,txs,lift,apart;uniform vec4 fin;uniform int mode;out vec4 o;
+const FS = COMMON + `in vec2 U,A;in vec3 W,N;in vec4 X,Y,Z;flat in float I;uniform vec4 col;uniform vec3 srf;uniform float cut,idn,glow,txs,lift,apart;uniform vec4 fin;uniform vec2 bmp;uniform sampler2D AO;uniform vec2 aos;uniform int mode;out vec4 o;
+float high(vec2 d){return dot(fin.w>2.5?texture(TX,(U+d)*txs).rgb:texture(T,U+d).rgb,vec3(.3,.55,.15));}
+/* Relief from the picture itself: light parts stand a little higher. It fades by itself where the picture gets small. */
+vec3 rough(vec3 n,out float shade){float h=high(vec2(0)),a=(high(dFdx(U))-h)*bmp.x*3.,b=(high(dFdy(U))-h)*bmp.x*3.;vec3 x=dFdx(W),y=dFdy(W),p=cross(y,n),q=cross(n,x);float d=dot(x,p);
+  vec3 g=sign(d)*(a*p+b*q)/max(abs(d),1e-12);g*=min(1.,.4/max(length(g),1e-6));vec3 m=normalize(n-g);shade=1.+.55*(m.z-n.z)-.5*dot(g,g);return m;}
 vec3 lit(vec3 al,vec3 f,vec3 w,vec3 l0,vec3 l1,vec3 l2,vec3 s0,vec3 s1,vec3 s2){return (al*(1.-srf.y)*(l0*w.x+l1*w.y+l2*w.z+lift*apart)+f*(s0*w.x+s1*w.y+s2*w.z))*expo;}
 void main(){
   vec4 t=col.a>0.?vec4(col.rgb,1):texture(T,U);if(cut>0.&&t.a<.5)discard;
@@ -72,14 +84,17 @@ void main(){
   vec3 a0=col.a>0.?col.rgb:dec(t.rgb),a=a0;if(fin.w>2.5)a=dec(texture(TX,U*txs).rgb);else if(fin.w>1.5)a=fin.rgb;else if(fin.w>.5)a=min(a0*fin.rgb,vec3(.88));
   vec3 l0,l1,l2;if(Z.y>.5){l0=X.rgb;l1=vec3(X.a,Y.rg);l2=vec3(Y.ba,Z.r);}else{l0=texture(LM,vec3(A,0)).rgb;l1=texture(LM,vec3(A,1)).rgb;l2=texture(LM,vec3(A,2)).rgb;}
   l0=sq(l0)*ls.x;l1=sq(l1)*ls.y;l2=sq(l2)*ls.z;
-  vec3 v=normalize(eye-W),n=normalize(N);float nv=dot(n,v);if(nv<0.){n=-n;nv=-nv;}vec3 r=reflect(-v,n);r+=step(abs(r),vec3(1e-4))*1e-4;
-  vec3 s0=vec3(0),s1=s0,s2=s0;float ro=srf.x;if(srf.z>0.)probe(W,r,ro<.12?0.:ro<.3?1.:2.,s0,s1,s2);
+  vec3 v=normalize(eye-W),n=normalize(N);float nv=dot(n,v);if(nv<0.){n=-n;nv=-nv;}
+  if(bmp.x>0.&&(col.a<=0.||fin.w>2.5)){float k;n=rough(n,k);nv=max(dot(n,v),.02);l0*=k;l1*=k;l2*=k;}
+  vec3 r=reflect(-v,n);r+=step(abs(r),vec3(1e-4))*1e-4;
+  vec3 s0=vec3(0),s1=s0,s2=s0;float ro=srf.x;if(bmp.y>0.&&(col.a<=0.||fin.w>2.5))ro=clamp(ro+bmp.y*4.*(.5-high(vec2(0))),.03,1.);if(srf.z>0.)probe(W,r,srf.x<.2?0.:srf.x<.36?1.:2.,s0,s1,s2);
   vec4 c0=vec4(-1,-.0275,-.572,.022)*ro+vec4(1,.0425,1.04,-.04);float a4=min(c0.x*c0.x,exp2(-9.28*nv))*c0.x+c0.y;vec2 ab=vec2(-1.04,1.04)*a4+c0.zw;
   vec3 F=mix(vec3(.08*srf.z),a,srf.y)*ab.x+ab.y,F0=mix(vec3(.08*srf.z),a0,srf.y)*ab.x+ab.y,now=lit(a,F,w1,l0,l1,l2,s0,s1,s2);
+  vec3 bare=now;if(aos.x>0.){vec2 g=gl_FragCoord.xy*aos;now*=.25*(textureLod(AO,g+aos*vec2(1.5,.5),0.).r+textureLod(AO,g+aos*vec2(-.5,1.5),0.).r+textureLod(AO,g+aos*vec2(-1.5,-.5),0.).r+textureLod(AO,g+aos*vec2(.5,-1.5),0.).r);}
   /* The photo, changed by as much as the walk changed since it was taken. A new wood brings its own grain, so it stays as walked. */
   if(pk>0.&&fin.w<2.5){vec3 q=photo(W);if(q.z>0.){vec3 P=vec3(0);float g=1e-3;
-    if(has.x>0.&&mood<1.)P+=(1.-mood)*undo(dec(texture(PH0,q.xy).rgb))*clamp((now+g)/(lit(a0,F0,w0a,l0,l1,l2,s0,s1,s2)+g),.02,6.);
-    if(has.y>0.&&mood>0.)P+=mood*undo(dec(texture(PH1,q.xy).rgb))*clamp((now+g)/(lit(a0,F0,w0b,l0,l1,l2,s0,s1,s2)+g),.02,6.);
+    if(has.x>0.&&mood<1.)P+=(1.-mood)*undo(dec(texture(PH0,q.xy).rgb))*clamp((bare+g)/(lit(a0,F0,w0a,l0,l1,l2,s0,s1,s2)+g),.02,6.);
+    if(has.y>0.&&mood>0.)P+=mood*undo(dec(texture(PH1,q.xy).rgb))*clamp((bare+g)/(lit(a0,F0,w0b,l0,l1,l2,s0,s1,s2)+g),.02,6.);
     now=mix(now,P,pk*q.z);}}
   o=vec4(mix(show(now),vec3(.22,.76,.70),glow*.34),1);}`;
 const GV = `#version 300 es
@@ -87,17 +102,51 @@ layout(location=0)in vec4 p;layout(location=1)in vec4 n;uniform mat4 m;uniform v
 const GF = COMMON + `in vec3 W,N;in float K;out vec4 o;void main(){
   vec3 v=normalize(eye-W),n=normalize(N);float nv=abs(dot(n,v));vec3 r=reflect(-v,n);r+=step(abs(r),vec3(1e-4))*1e-4;
   float F=.017+.983*pow(1.-nv,5.),level=smoothstep(.5,.8,abs(n.z)),Kt=mix(mix(1.,K,.15),K*K*.7,level);F=min(2.*F/(1.+F),mix(.22,.07,level));
-  vec3 a,b,c;probe(W,r,1.,a,b,c);vec3 e=curve((a*w1.x+b*w1.y+c*w1.z*.3)*expo*F*.6);float k=1.-pk*photo(W).z;
-  o=vec4(min(enc(clamp(e,0.,1.)),e*1.5)*k,mix(1.,pow((1.-F*.5)*Kt,.45),k));}`;
+  vec3 a,b,c;probe(W,r,0.,a,b,c);vec3 e=curve((a*w1.x+b*w1.y+c*w1.z*.6)*expo*F*.65);e/=1.+1.2*dot(e,vec3(.3,.6,.1));float k=1.-pk*photo(W).z;
+  /* On something bright a reflection hardly shows, so what is behind gives way to it. */
+  vec3 g=min(enc(clamp(e,0.,1.)),e*1.5);o=vec4(g*k,mix(1.,pow((1.-F*.5)*Kt,.45)*(1.-max(g.r,max(g.g,g.b))),k));}`;
 const LV = `#version 300 es
 layout(location=0)in vec4 p;uniform mat4 m;out vec3 W;out float K;void main(){W=p.xyz;K=p.w;gl_Position=m*vec4(p.xyz,1);}`;
 const LF = COMMON + `in vec3 W;in float K;out vec4 o;void main(){float w=K<1.5?w1.y:w1.z;vec3 c=(K<1.5?vec3(1.,.93,.83):vec3(1.,.86,.68))*w*6.;o=vec4(show(c),1.-pk*photo(W).z);if(o.a<.01)discard;}`;
 const BV = `#version 300 es
 out vec2 q;void main(){q=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(q,.99999,1);}`;
-const BF = COMMON + `in vec2 q;uniform vec3 fw,rt,up;out vec4 o;void main(){vec3 d=normalize(fw+rt*q.x+up*q.y),c=skyc(d,w1);
-  if(pk>0.){vec3 f=photo(eye+d*40.);if(f.z>0.){vec3 P=(1.-mood)*undo(dec(texture(PH0,f.xy).rgb))*(has.x>0.?w1.x/max(w0a.x,1e-3):0.)+mood*undo(dec(texture(PH1,f.xy).rgb))*(has.y>0.?w1.x/max(w0b.x,1e-3):0.);c=mix(c,P,pk*f.z);}}
+const BF = COMMON + `in vec2 q;uniform vec3 fw,rt,up;out vec4 o;void main(){vec3 d=normalize(fw+rt*q.x+up*q.y),c=skyc(d,w1)*min(1.,win/max(w1.x,1e-3));
+  if(pk>0.){vec3 f=photo(eye+d*40.);if(f.z>0.){vec3 P=(1.-mood)*undo(dec(texture(PH0,f.xy).rgb))*(has.x>0.?held(w1.x)/max(held(w0a.x),1e-3):0.)+mood*undo(dec(texture(PH1,f.xy).rgb))*(has.y>0.?held(w1.x)/max(held(w0b.x),1e-3):0.);c=mix(c,P,pk*f.z);}}
   o=vec4(show(c),1);}`;
-const UNITS = ["T", "LM", "RD", "RC", "RB", "SKY", "PH0", "PH1", "TX", "MV"], P = {};
+/* Rounded edges: a strip on both sides of each edge that turns from one face to the other. Far away it stays one pixel wide and gets fainter. */
+const EV = `#version 300 es
+layout(location=0)in vec3 a;layout(location=1)in vec3 b;layout(location=2)in vec4 n1;layout(location=3)in vec3 n2;uniform mat4 m;uniform vec3 plo,psp,eye;uniform float px;out vec3 W,N;out float K;
+void main(){int i=gl_VertexID%6;bool one=gl_VertexID<6,far=i==1||i==2||i==4,side=i==2||i==4||i==5;vec3 P=plo+(far?b:a)*psp,p=normalize(n1.xyz),q=normalize(n2),f=one?p:q,g=one?q:p;
+  float r=n1.w*127e-4,w=max(r,px*length(P-eye));K=min(1.,r/w);W=P+(side?normalize(dot(f,g)*f-g)*w:vec3(0));N=side?f:normalize(p+q);gl_Position=m*vec4(W+f*2e-4,1);}`;
+const EF = COMMON + `in vec3 W,N;in float K;out vec4 o;void main(){vec3 v=normalize(eye-W),n=normalize(N);float nv=dot(n,v);if(nv<.02)discard;vec3 r=reflect(-v,n);r+=step(abs(r),vec3(1e-4))*1e-4;
+  vec3 a,b,c;probe(W,r,1.,a,b,c);float F=.045+.955*pow(1.-nv,5.);o=vec4(curve((a*w1.x+b*w1.y+c*w1.z)*expo*F)*K*.8*(1.-pk*photo(W).z),0);}`;
+/* Contact shadows: how much of the nearest 14 cm around a point is filled. Half the size of the picture. */
+const AV = `#version 300 es
+layout(location=0)in vec4 p;uniform mat4 m;uniform vec3 plo,psp;${MOVE}void main(){gl_Position=m*vec4(plo+p.xyz*psp+away(p.w),1);}`;
+const AF = `#version 300 es
+precision mediump float;out vec4 o;void main(){o=vec4(1);}`;
+const OF = `#version 300 es
+precision highp float;precision highp sampler2D;in vec2 q;uniform sampler2D DP;uniform vec2 tn;out vec4 o;
+vec3 at(vec2 u){float d=textureLod(DP,u,0.).r*2.-1.,z=2.*.06*90./(90.06-d*89.94);return vec3((u*2.-1.)*tn*z,-z);}
+void main(){vec2 u=q*.5+.5;vec3 p=at(u);if(p.z<-14.){o=vec4(1);return;}
+  vec2 e=1./vec2(textureSize(DP,0));vec3 l=p-at(u-vec2(e.x,0)),r=at(u+vec2(e.x,0))-p,d=p-at(u-vec2(0,e.y)),t=at(u+vec2(0,e.y))-p,n=normalize(cross(abs(l.z)<abs(r.z)?l:r,abs(d.z)<abs(t.z)?d:t));
+  float turn=6.283*fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715)))),R=.14,s=0.,k=.5*R/-p.z;
+  for(int i=0;i<12;i++){float a=turn+float(i)*2.399963,f=sqrt((float(i)+.5)/12.);vec3 h=at(u+vec2(cos(a),sin(a))*f*k/tn)-p;float m=length(h);s+=max(dot(h,n)/max(m,1e-4)-.12,0.)*clamp(1.-m/R,0.,1.);}
+  o=vec4(vec3(clamp(1.-s*.24,.45,1.)),1);}`;
+/* A person for scale, drawn flat: 1.70 m. */
+const HV = `#version 300 es
+uniform mat4 m;uniform vec3 foot,rt;out vec2 q;out vec3 W;void main(){vec2 c=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5);q=vec2(c.x-.5,c.y*1.75);W=foot+rt*q.x+vec3(0,0,q.y);gl_Position=m*vec4(W,1);}`;
+const HF = `#version 300 es
+precision highp float;in vec2 q;in vec3 W;out vec4 o;float bar(vec2 p,vec2 a,vec2 b,float r,float s){vec2 d=b-a;float t=clamp(dot(p-a,d)/dot(d,d),0.,1.);return length(p-a-d*t)-mix(r,s,t);}
+float both(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+/* Standing at ease in ordinary clothes: weight on one leg, one arm bent. Parts melt together, so it reads as a person. */
+void main(){vec2 p=q-vec2(.01,0);float d=length((p-vec2(.005,1.595))*vec2(1.28,1.))-.108;d=both(d,bar(p,vec2(.005,1.5),vec2(0,1.38),.045,.07),.03);
+  float body=bar(p,vec2(-.09,1.33),vec2(-.05,1.02),.085,.09);body=both(body,bar(p,vec2(.09,1.33),vec2(.05,1.02),.085,.09),.06);body=both(body,bar(p,vec2(0,1.0),vec2(0,.86),.135,.145),.06);
+  float leg=both(bar(p,vec2(-.065,.86),vec2(-.085,.08),.092,.05),bar(p,vec2(.07,.86),vec2(.125,.08),.09,.05),.02);leg=both(leg,both(bar(p,vec2(-.09,.035),vec2(-.125,.03),.036,.03),bar(p,vec2(.13,.035),vec2(.185,.03),.036,.03),.01),.03);
+  float arm=both(bar(p,vec2(-.165,1.33),vec2(-.215,1.07),.052,.043),bar(p,vec2(-.215,1.07),vec2(-.205,.82),.042,.032),.03);arm=min(arm,both(bar(p,vec2(.165,1.33),vec2(.235,1.08),.052,.043),bar(p,vec2(.235,1.08),vec2(.13,.95),.042,.034),.03));
+  d=both(d,both(both(body,leg,.05),arm,.025),.03);
+  float a=1.-smoothstep(0.,fwidth(d)*1.5,d);if(a<.02)discard;o=vec4(mix(vec3(.30,.33,.35),vec3(.44,.47,.49),smoothstep(0.,1.7,q.y)),a*.92);}`;
+const UNITS = ["T", "LM", "RD", "RC", "RB", "SKY", "PH0", "PH1", "TX", "MV", "AO", "DP"], P = {};
 function program(v, f) {
   const p = gl.createProgram(), u = {};
   for (const [kind, text] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
@@ -119,7 +168,8 @@ function program(v, f) {
 
 /* ---------- loading ---------- */
 const B = D.blobs, tex = [], photos = D.places.map(() => [null, null]), loaded = t => t && t !== "wait";
-let rooms, panes, lamps, white, paneCount, sharp = null;
+let rooms, panes, lamps, rims, white, paneCount, sharp = null, small = null;
+const samples = {};
 async function bytes(id) {
   if (D.files) return new Uint8Array(await (await fetch(D.files[id])).arrayBuffer());
   const raw = atob($(id).textContent), a = new Uint8Array(raw.length);
@@ -142,7 +192,7 @@ async function load() {
   sharp = gl.getExtension("EXT_texture_filter_anisotropic");
   const [zipped, pic] = await Promise.all([bytes("geo"), bytes("pic")]), geo = await unzip(zipped), at = n => geo.subarray(B[n][0], B[n][0] + B[n][1]);
   const picture = name => { const [f, n] = B[name]; return createImageBitmap(new Blob([pic.subarray(f - D.geo, f - D.geo + n)], {type: "image/webp"}), {colorSpaceConversion: "none", premultiplyAlpha: "none"}); };
-  P.main = program(VS, FS); P.glass = program(GV, GF); P.lamp = program(LV, LF); P.back = program(BV, BF);
+  P.main = program(VS, FS); P.glass = program(GV, GF); P.lamp = program(LV, LF); P.back = program(BV, BF); P.edge = program(EV, EF); P.deep = program(AV, AF); P.near = program(BV, OF); P.human = program(HV, HF);
   const buffer = d => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); };
   const field = (loc, n, type, norm, stride = 0, off = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, norm, stride, off); };
   const index = d => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); };
@@ -155,7 +205,10 @@ async function load() {
   panes = layout(); buffer(at("gp")); field(0, 4, gl.UNSIGNED_SHORT, true); buffer(at("gn")); field(1, 4, gl.BYTE, true); index(at("gi")); paneCount = B.gi[1] / 4;
   lamps = layout(); buffer(at("lp")); field(0, 4, gl.FLOAT, false);
   const quads = []; for (let i = 0; i < D.lamps; i++) quads.push(4 * i, 4 * i + 1, 4 * i + 2, 4 * i, 4 * i + 2, 4 * i + 3);
-  index(new Uint32Array(quads)); gl.bindVertexArray(null);
+  index(new Uint32Array(quads));
+  rims = layout(); buffer(at("ep")); field(0, 3, gl.UNSIGNED_SHORT, true, 12, 0); field(1, 3, gl.UNSIGNED_SHORT, true, 12, 6); buffer(at("en")); field(2, 4, gl.BYTE, true, 8, 0); field(3, 3, gl.BYTE, true, 8, 4);
+  for (let i = 0; i < 4; i++) gl.vertexAttribDivisor(i, 1);
+  gl.bindVertexArray(null);
   const names = ["daylight", "ceiling", "cabinet"], stored = await Promise.all(names.map((n, i) => HAS[i] ? picture("L" + n) : null));
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture()); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, ...D.page, 3);
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
@@ -169,12 +222,13 @@ async function load() {
   const moves = D.moves.length ? D.moves : [[0, 0, 0, 0]];
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, moves.length, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(moves.flat()));
   for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
-  await Promise.all(Object.keys(B).filter(k => /^t\d+$/.test(k)).map(async k => { const im = await picture(k); tex[+k.slice(1)] = texture(im, 0, {repeat: true, mips: true}); im.close(); }));
+  await Promise.all(Object.keys(B).filter(k => /^t\d+$/.test(k)).map(async k => { const im = await picture(k); const n = +k.slice(1); tex[n] = texture(im, 0, {repeat: true, mips: true}); if (offered.has(n)) { const c = samples[n] = make("canvas", {width: 288, height: 144}), e = Math.min(1, offered.get(n) * im.width / 288); c.getContext("2d").drawImage(im, 0, 0, Math.min(im.width, 288 * e), Math.min(im.height, 144 * e), 0, 0, 288, 144); } im.close(); }));
+  cards();
   for (const {p, u} of Object.values(P)) {
     gl.useProgram(p);
     const f3 = (n, v) => u[n] && gl.uniform3f(u[n], ...v), f1 = (n, v) => u[n] && gl.uniform1f(u[n], v);
     f3("plo", D.lo); f3("psp", D.span); f3("ls", D.light); f3("rs", D.probe); f1("sky", D.sky); f1("expo", 2 ** D.stop); f3("w0a", DAY); f3("w0b", EVE);
-    f3("lo", D.room.slice(0, 3)); f3("hi", D.room.slice(3)); f1("lift", D.lift);
+    f3("lo", D.room.slice(0, 3)); f3("hi", D.room.slice(3)); f1("lift", D.lift); f1("win", D.window);
     if (u.at) gl.uniform4fv(u.at, D.at.flatMap(a => [...a, 0]));
   }
   gl.enable(gl.DEPTH_TEST);
@@ -208,9 +262,38 @@ function matrix() {
   for (let c = 0; c < 4; c++) for (let i = 0; i < 4; i++) m.push(O[i][c]);
   return m;
 }
+/* Depth once more at half size, then how filled the space near each point is. */
+function crevices(M) {
+  const w = Math.max(1, cv.width >> 1), h = Math.max(1, cv.height >> 1), flat = (unit, kind, form, type, how) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, kind, w, h, 0, form, type, null); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, how); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); return t; };
+  if (!small || small.w !== w || small.h !== h) {
+    if (small) { gl.deleteTexture(small.d); gl.deleteTexture(small.c); gl.deleteFramebuffer(small.a); gl.deleteFramebuffer(small.b); }
+    small = {w, h, d: flat(11, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST), c: flat(10, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR), a: gl.createFramebuffer(), b: gl.createFramebuffer()};
+    gl.bindFramebuffer(gl.FRAMEBUFFER, small.a); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, small.d, 0); gl.drawBuffers([gl.NONE]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, small.b); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small.c, 0);
+  }
+  gl.viewport(0, 0, w, h); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, white);      // never read what is being written
+  gl.bindFramebuffer(gl.FRAMEBUFFER, small.a); gl.clear(gl.DEPTH_BUFFER_BIT);
+  let {p, u} = P.deep;
+  gl.useProgram(p); gl.uniformMatrix4fv(u.m, false, M); gl.uniform1f(u.apart, S.apart); gl.bindVertexArray(rooms); gl.enable(gl.CULL_FACE);
+  for (const r of D.rows) if (!r.cut) gl.drawElements(gl.TRIANGLES, r.n, gl.UNSIGNED_INT, 4 * r.f);
+  gl.disable(gl.CULL_FACE); gl.bindFramebuffer(gl.FRAMEBUFFER, small.b); ({p, u} = P.near); gl.useProgram(p);
+  const q = Math.tan(fov() * rad / 2); gl.uniform2f(u.tn, q * cv.width / cv.height, q);
+  gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, small.c);
+}
 function choice(row) { const t = row.k ? D.surfaces[row.k - 1] : null, n = t && !S.hold ? S.fin[t.id] : -1; return n >= 0 ? t.choices[n] : null; }
 function draw(mode = 0) {
-  const spot = D.places[S.place], own = photos[S.place], shown = !mode && S.photo && S.k > 0 && spot && !S.apart && own.some(loaded), M = matrix();
+  const M = matrix(), dark = !mode && S.ao;
+  if (dark) crevices(M);
+  if (mode || S.cut === null) return paint(mode, M, dark);
+  const held = S.hold, x = Math.round(S.cut * cv.width);  // the same view twice, original at the left
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, 0, x, cv.height); S.hold = true; paint(0, M, dark);
+  gl.scissor(x, 0, cv.width - x, cv.height); S.hold = held; paint(0, M, dark);
+  gl.disable(gl.SCISSOR_TEST);
+}
+function paint(mode, M, dark) {
+  const spot = D.places[S.place], own = photos[S.place], shown = !mode && S.photo && S.k > 0 && spot && !S.apart && own.some(loaded);
   gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(.45, .42, .38, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   let m = mood();
   if (shown) { if (!loaded(own[1])) m = 0; else if (!loaded(own[0])) m = 1; own.forEach((t, i) => { gl.activeTexture(gl.TEXTURE6 + i); gl.bindTexture(gl.TEXTURE_2D, loaded(t) ? t : white); }); }
@@ -228,11 +311,11 @@ function draw(mode = 0) {
     gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
   }
   const u = use("main");
-  gl.uniform1i(u.mode, mode); gl.bindVertexArray(rooms); gl.enable(gl.CULL_FACE);
+  gl.uniform1i(u.mode, mode); gl.uniform2f(u.aos, ...(dark ? [1 / cv.width, 1 / cv.height] : [0, 0])); gl.bindVertexArray(rooms); gl.enable(gl.CULL_FACE);
   for (const r of D.rows) {
     const c = mode ? null : choice(r);
     if (r.cut) gl.disable(gl.CULL_FACE);
-    gl.uniform4f(u.ur, ...r.u); gl.uniform3f(u.srf, ...r.s); gl.uniform1f(u.cut, r.cut || 0); gl.uniform1f(u.idn, r.k || 0); gl.uniform1f(u.glow, r.k && r.k === S.glow ? S.warm : 0);
+    gl.uniform4f(u.ur, ...r.u); gl.uniform3f(u.srf, ...(c && c.s || r.s)); gl.uniform2f(u.bmp, ...(mode ? [0, 0] : c && c.b || (c && c.paint ? [0, 0] : r.b || [0, 0]))); gl.uniform1f(u.cut, r.cut || 0); gl.uniform1f(u.idn, r.k || 0); gl.uniform1f(u.glow, r.k && r.k === S.glow ? S.warm : 0);
     if (c && "t" in c) { gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, tex[c.t]); gl.uniform1f(u.txs, r.m / c.m); }
     gl.uniform4f(u.fin, ...(!c ? [0, 0, 0, 0] : "t" in c ? [0, 0, 0, 3] : c.paint ? [...linear(c.paint), 2] : [...c.stain, 1]));
     gl.activeTexture(gl.TEXTURE0);
@@ -243,6 +326,8 @@ function draw(mode = 0) {
   gl.disable(gl.CULL_FACE);
   if (!mode) {
     gl.enable(gl.BLEND); gl.depthMask(false);
+    if (D.edges && !S.apart) { const u = use("edge"); gl.uniform1f(u.px, 1.1 * Math.tan(fov() * rad / 2) / cv.height); gl.blendFunc(gl.ONE, gl.ONE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -6); gl.bindVertexArray(rims); gl.drawArraysInstanced(gl.TRIANGLES, 0, 12, D.edges); gl.disable(gl.POLYGON_OFFSET_FILL); }
+    if (S.person) { const u = use("human"), f = dir(Math.atan2(S.person[1] - S.y, S.person[0] - S.x) / rad, 0); gl.uniform3f(u.foot, ...S.person, D.room[2]); gl.uniform3f(u.rt, f[1], -f[0], 0); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true); gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.depthMask(false); }
     if (D.lamps && !S.apart) { use("lamp"); gl.enable(gl.CULL_FACE); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(lamps); gl.drawElements(gl.TRIANGLES, 6 * D.lamps, gl.UNSIGNED_INT, 0); gl.disable(gl.CULL_FACE); }
     if (paneCount) { use("glass"); gl.blendFunc(gl.ONE, gl.SRC_ALPHA); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 8); gl.bindVertexArray(panes); gl.drawElements(gl.TRIANGLES, paneCount, gl.UNSIGNED_INT, 0); gl.disable(gl.POLYGON_OFFSET_FILL); }
     gl.depthMask(true); gl.disable(gl.BLEND);
@@ -310,7 +395,8 @@ function title() {
   [...$("stops").children].forEach((b, i) => { b.classList.toggle("on", i === S.place); b.setAttribute("aria-current", i === S.place); });
 }
 function arrive(i) { S.place = i; S.k = 0; still = 0; title(); develop(i); need = true; remember(); }
-function walk(to, look, place = -1) {
+function walk(to, look, place = -1, zoom = 60) {
+  S.zoom = zoom;
   const p = route([S.x, S.y], to);
   need = true;
   if (!p || calm) {                                     // behind a closed door, or less movement was asked for
@@ -361,9 +447,11 @@ function tick(t) {
   if (K.has("arrowright")) S.vyaw = -60;
   const f = dir(S.yaw, 0), r = right(), q = 1 - Math.exp(-dt * 9);
   S.vx += ((f[0] * a + r[0] * b) * 1.7 - S.vx) * q; S.vy += ((f[1] * a + r[1] * b) * 1.7 - S.vy) * q;
-  if (hyp(S.vx, S.vy) > .02) { if (a || b) S.path = null; if (!step(S.vx * dt, S.vy * dt)) S.vx = S.vy = 0; need = true; }
+  if (hyp(S.vx, S.vy) > .02) { if (a || b) { S.path = null; S.zoom = 60; } if (!step(S.vx * dt, S.vy * dt)) S.vx = S.vy = 0; need = true; }
   if (!S.down && (Math.abs(S.vyaw) > .5 || Math.abs(S.vpitch) > .5)) { S.yaw += S.vyaw * dt; S.pitch = clamp(S.pitch + S.vpitch * dt, -75, 75); const e = Math.exp(-dt * 5); S.vyaw *= e; S.vpitch *= e; need = true; }
   if (S.path) follow(dt);
+  if (S.fov !== S.zoom) { S.fov = calm || Math.abs(S.fov - S.zoom) < .1 ? S.zoom : S.fov + (S.zoom - S.fov) * (1 - Math.exp(-dt * 4)); need = true; }
+  if (S.sound) steps(hyp(S.x - S.sound.x, S.y - S.sound.y));
   const p = D.places[S.place], away = p ? hyp(S.x - p.eye[0], S.y - p.eye[1]) : 0, here = p && away < .03 && !S.path;
   if (p && (away > .9 && !S.path || S.path && S.path.place !== S.place && S.path.s > .5 && S.k <= 0)) { S.place = -1; title(); }
   still = here ? still + dt : 0;
@@ -372,7 +460,11 @@ function tick(t) {
   const warm = S.glow && performance.now() < S.until ? 1 : 0;
   if (S.warm !== warm) { S.warm = warm > S.warm ? Math.min(1, S.warm + dt / .12) : Math.max(0, S.warm - dt / .2); need = true; }
   if (here && S.tour && still > S.tour.wait) next();
-  if (need) { need = false; draw(); map(); pins(); S.frames = (S.frames || 0) + 1; }
+  if (!need) { S.busy = 0; return; }
+  need = false; draw(); map(); pins(); S.frames = (S.frames || 0) + 1;
+  /* A slow computer walks smoothly without contact shadows. Only an unbroken run of frames says anything about speed. */
+  S.busy = (S.busy || 0) + 1;
+  if (S.ao && S.busy > 5 && document.visibilityState === "visible") { S.slow = S.slow * .95 + dt * .05; if (S.busy > 60 && S.slow > .024) { S.ao = false; need = true; } }
 }
 
 /* ---------- pointing ---------- */
@@ -420,6 +512,7 @@ function tap(x, y) {
   const h = what(x, y, true);
   if (h.z <= .05) return;
   if (S.pinning) { S.pinning = false; cv.classList.remove("pin"); return pinned(h.p); }
+  if (S.tape && S.tape.on) return stretch(h.p);
   const part = (D.parts || [])[h.part];
   if (part && part[0]) tell(part.filter(Boolean).join("  ·  "), 5000);
   if (h.id && upright(h) && (h.z < 6 || S.apart)) return focus(h.id);
@@ -440,6 +533,11 @@ const ACTIONS = {
   light: {about: "set daylight, ceiling and cabinet light, 0 to 3, or a mood", run: ({levels, mood: name}) => { S.w = (name === "evening" ? EVE : name === "day" ? DAY : levels).map(v => clamp(+v || 0, 0, 12)); if (S.place >= 0) develop(S.place); dials(); need = true; remember(); }},
   finish: {about: "change a surface. choice -1 is the original", run: ({surface, choice: n}) => { S.until = 0; S.fin[surface] = clamp(n | 0, -1, D.surfaces[surface].choices.length - 1); skins(); need = true; remember(); }},
   compare: {about: "show the original finishes", run: ({on}) => { S.hold = !!on; need = true; }},
+  sides: {about: "show the original at the left and the choices at the right, 0 to 1, or null to stop", run: ({at}) => { S.cut = at === null || at === undefined ? null : clamp(+at, .02, .98); handle(); need = true; }},
+  closer: {about: "walk up to a surface and look at it closely", run: ({surface}) => { const t = D.surfaces[surface]; if (!t || !t.at) return; halt(); const [x, y, z, a, b, c] = t.at, up = Math.abs(c) > .7, k = up ? .55 : 1, l = hyp(a, b) || 1, to = up ? nearest(x + (S.x - x) * .2, y + (S.y - y) * .2) : nearest(x + a / l * k, y + b / l * k); walk(to, [Math.atan2(y - to[1], x - to[0]) / rad, clamp(Math.atan2(z - S.z, hyp(x - to[0], y - to[1])) / rad, -75, 60)], -1, 34); tab(null); }},
+  person: {about: "stand a 1.70 m person in the room for scale", run: ({on}) => { const f = dir(S.yaw, 0); S.person = on ? nearest(S.x + f[0] * 2.4, S.y + f[1] * 2.4) : null; if ($("human")) $("human").checked = !!S.person; need = true; }},
+  measure: {about: "distance between two points in the room, in metres", run: ({from, to}) => { if (!D.measure) return; S.tape = {on: false, p: [from, to]}; need = true; return Math.round(hyp(...from.map((v, i) => v - to[i])) * 1000) / 1000; }},
+  sound: {about: "turn quiet room sound on or off", run: ({on}) => hush(on)},
   tour: {about: "start or stop the tour", run: ({on}) => { if (!on) return halt(); S.tour = {i: -1, wait: 3.4}; $("play").textContent = W.stop; if (S.place === 0) S.tour.i = 0; next(); }},
   apart: {about: "take the furniture apart, 0 to 1", run: ({amount}) => { S.apart = D.apart ? clamp(+amount, 0, 1) : 0; if ($("split")) $("split").value = S.apart; need = true; }},
   note: {about: "pin words to a point in the room", run: ({at, text = ""}) => { if (S.notes.length < 20) { S.notes.push({at: at.map(v => Math.round(v * 1000) / 1000), text: String(text).slice(0, 300)}); memos(); need = true; } }},
@@ -448,6 +546,29 @@ const ACTIONS = {
 const act = (name, args = {}) => ACTIONS[name].run(args);
 function next() { const i = S.tour.i + 1; if (i >= D.places.length) { halt(); return tell(W.end); } const t = S.tour; act("go", {place: i}); S.tour = t; t.i = i; $("play").textContent = W.stop; }
 function halt() { if (S.tour) { S.tour = null; $("play").textContent = W.tour; } }
+/* A quiet room: soft noise, and a dull step for every stride. Made here, off until someone turns it on. */
+function hush(on) {
+  if (!on) { if (S.sound) S.sound.c.close(); S.sound = null; return; }
+  if (S.sound) return;
+  const c = new AudioContext, noise = c.createBuffer(1, c.sampleRate * 4, c.sampleRate), d = noise.getChannelData(0), n = c.createBufferSource(), low = c.createBiquadFilter(), g = c.createGain();
+  for (let i = 0, v = 0; i < d.length; i++) { v = (v + .02 * (Math.random() * 2 - 1)) / 1.02; d[i] = v * 3.5 * Math.min(1, i / 4000, (d.length - i) / 4000); }
+  n.buffer = noise; n.loop = true; low.type = "lowpass"; low.frequency.value = 420; g.gain.value = .05; n.connect(low).connect(g).connect(c.destination); n.start();
+  S.sound = {c, noise, x: S.x, y: S.y, side: 1};
+}
+function steps(far) {
+  if (far < .72) return;
+  const {c, noise} = S.sound, n = c.createBufferSource(), low = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime;
+  Object.assign(S.sound, {x: S.x, y: S.y, side: -S.sound.side});
+  if (far > 2) return;                                   // a jump, not a stride
+  n.buffer = noise; low.type = "lowpass"; low.frequency.value = 190 + 30 * S.sound.side; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.34, t + .012); g.gain.exponentialRampToValueAtTime(.0001, t + .16);
+  n.connect(low).connect(g).connect(c.destination); n.start(t, Math.random() * 3, .2);
+}
+function stretch(p) {
+  const t = S.tape;
+  t.p = t.p.length > 1 ? [p] : [...t.p, p]; need = true;
+  if (t.p.length < 2) return tell(W.tape2, 0);
+  t.on = false; $("tape").classList.remove("on"); cv.classList.remove("pin"); tell(W.about, 6000);
+}
 /* The state fits in a link, so a view can be sent on a hosted page. */
 function remember() {
   if (!location.protocol.startsWith("http")) return;
@@ -490,23 +611,40 @@ function buildFinish() {
     const row = make("div", {className: "sw"}, ...[{name: W.original, swatch: t.swatch}, ...t.choices].map((c, i) => {
       const b = make("button", {title: c.name, ariaLabel: `${t.label}: ${c.name}`, onclick: () => act("finish", {surface: t.id, choice: i - 1})});
       b.style.backgroundColor = c.swatch || c.paint || shade(t.swatch, c.stain);
+      if ("t" in c) b.dataset.t = c.t;
       return b;
     }));
-    const skin = make("div", {className: "skin"}, make("p", {}, make("b", {textContent: t.label, style: "font-weight:500"}), make("span")), row);
+    const skin = make("div", {className: "skin"}, make("p", {}, make("b", {textContent: t.label, style: "font-weight:500"}), make("span")), make("div", {className: "card", hidden: true}), row, ...(t.at ? [make("button", {className: "closer", textContent: W.closer, onclick: () => act("closer", {surface: t.id})})] : []));
     if (matchMedia("(hover:hover)").matches) { skin.onmouseenter = () => glow(t.id + 1); skin.onmouseleave = () => glow(0); }
     box.append(skin);
   }
   const hold = make("button", {className: "wide-button", textContent: W.compare}), set = on => act("compare", {on});
   hold.onpointerdown = () => set(true); for (const k of ["onpointerup", "onpointerleave", "onpointercancel", "onblur"]) hold[k] = () => set(false);
   hold.onkeydown = e => { if (e.key === " " || e.key === "Enter") set(true); }; hold.onkeyup = () => set(false); hold.oncontextmenu = e => e.preventDefault();
-  box.append(hold);
+  box.append(hold, make("button", {className: "wide-button", id: "sides", textContent: W.sides, onclick: () => act("sides", {at: S.cut === null ? .5 : null})}));
+}
+/* Real pictures instead of plain colours on the choices, as soon as they are loaded. */
+const offered = new Map(D.surfaces.flatMap(t => t.choices.filter(c => "t" in c).map(c => [c.t, .3 / c.m])));
+function cards() { document.querySelectorAll(".sw button[data-t]").forEach(b => { const c = samples[b.dataset.t]; if (c) b.style.background = `url(${c.toDataURL("image/jpeg", .8)}) center/cover`; }); skins(); }
+function handle() { const h = $("cut"); h.hidden = S.cut === null; if (S.cut !== null) { h.style.left = S.cut * 100 + "%"; h.setAttribute("aria-valuenow", Math.round(S.cut * 100)); } if ($("sides")) $("sides").classList.toggle("on", S.cut !== null); }
+{
+  const h = $("cut"), set = e => { const b = cv.getBoundingClientRect(); act("sides", {at: (e.clientX - b.left) / b.width}); };
+  h.ariaLabel = W.sides; h.children[0].textContent = W.original2; h.children[1].textContent = W.chosen;
+  h.onpointerdown = e => { h.setPointerCapture(e.pointerId); e.preventDefault(); h.focus(); }; h.onpointermove = e => { if (h.hasPointerCapture(e.pointerId)) set(e); };
+  h.onkeydown = e => { const d = {ArrowLeft: -.03, ArrowRight: .03}[e.key]; if (d) { act("sides", {at: S.cut + d}); e.preventDefault(); e.stopPropagation(); } if (e.key === "Escape") act("sides", {at: null}); };
 }
 const shade = (hex, stain) => "#" + linear(hex).map((v, i) => { v = Math.min(1, v * (stain ? stain[i] : 1)); return Math.round(255 * (v < .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055)).toString(16).padStart(2, "0"); }).join("");
-function skins() { document.querySelectorAll(".skin").forEach((e, t) => { const n = S.fin[t]; e.querySelector("span").textContent = n < 0 ? W.original : D.surfaces[t].choices[n].name; [...e.querySelector(".sw").children].forEach((b, i) => { b.classList.toggle("on", i === n + 1); b.setAttribute("aria-pressed", i === n + 1); }); }); }
+function skins() { document.querySelectorAll(".skin").forEach((e, t) => { const n = S.fin[t]; e.querySelector("span").textContent = n < 0 ? W.original : D.surfaces[t].choices[n].name; [...e.querySelector(".sw").children].forEach((b, i) => { b.classList.toggle("on", i === n + 1); b.setAttribute("aria-pressed", i === n + 1); });
+  const c = n < 0 ? null : D.surfaces[t].choices[n], card = e.querySelector(".card"), im = c && samples[c.t];
+  card.hidden = !im; if (im) { const big = make("canvas", {width: 288, height: 144}); big.getContext("2d").drawImage(im, 0, 0); card.replaceChildren(big, ...("order" in c ? [make("p", {textContent: c.order ? `${W.order}: ${c.order}` : W.idea})] : [])); } }); }
 function buildPlaces() {
   const box = $("s-place"), tick = make("input", {type: "checkbox", checked: true, id: "photo", onchange: e => { S.photo = e.target.checked; need = true; }});
   box.append(heading(W.place), make("button", {className: "wide-button", id: "play", textContent: W.tour, style: "margin-top:0", onclick: () => act("tour", {on: !S.tour})}),
-    make("div", {id: "stops"}, ...D.places.map((p, i) => make("button", {onclick: () => { act("go", {place: i}); tab(null); }}, make("i", {textContent: i + 1}), p.label))), make("label", {className: "tick"}, tick, W.photo));
+    make("div", {id: "stops"}, ...D.places.map((p, i) => make("button", {onclick: () => { act("go", {place: i}); tab(null); }}, make("i", {textContent: i + 1}), p.label))), make("label", {className: "tick"}, tick, W.photo),
+    make("label", {className: "tick"}, make("input", {type: "checkbox", id: "human", onchange: e => act("person", {on: e.target.checked})}), W.person),
+    make("label", {className: "tick"}, make("input", {type: "checkbox", onchange: e => act("sound", {on: e.target.checked})}), W.sound),
+    ...(D.measure ? [make("button", {className: "wide-button", id: "tape", textContent: W.tape, onclick: () => { const on = !(S.tape && S.tape.on); S.tape = on ? {on, p: []} : null; $("tape").classList.toggle("on", on); cv.classList.toggle("pin", on); tab(null); tell(on ? W.tape1 : "", 0); need = true; }})] : []),
+    ...(D.decor ? [make("p", {className: "hint", textContent: W.decor})] : []));
   const apart = $("s-apart");
   if (D.apart) apart.append(heading(W.apart), make("input", {type: "range", id: "split", min: 0, max: 1, step: .01, value: 0, ariaLabel: W.apart, oninput: e => act("apart", {amount: e.target.value})})); else apart.hidden = true;
 }
@@ -523,8 +661,23 @@ function memos() {
   $("pins").replaceChildren(...S.notes.map((_, i) => make("button", {className: "pin", textContent: i + 1, onclick: () => { tab("note"); document.querySelectorAll(".memo input")[i].focus(); }})));
 }
 function pins() {
+  line();
   const f = dir(), r = right(), u = cross(r, f), q = 1 / Math.tan(fov() * rad / 2);
   [...$("pins").children].forEach((e, i) => { const d = S.notes[i].at.map((v, k) => v - [S.x, S.y, S.z][k]), dot = a => a[0] * d[0] + a[1] * d[1] + a[2] * d[2], z = dot(f); e.hidden = z < .1; if (z >= .1) e.style.transform = `translate(${wide() / 2 + dot(r) / z * q * tall() / 2}px,${tall() / 2 - dot(u) / z * q * tall() / 2}px)`; });
+}
+/* The tape between two points, cut where it passes behind the viewer. */
+function line() {
+  const s = $("line"), t = S.tape;
+  s.toggleAttribute("hidden", !t || !t.p.length);
+  if (!t || !t.p.length) return;
+  const f = dir(), r = right(), u = cross(r, f), q = tall() / 2 / Math.tan(fov() * rad / 2), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], own = t.p.map(p => { const d = p.map((v, k) => v - [S.x, S.y, S.z][k]); return [dot(d, r), dot(d, u), dot(d, f)]; });
+  if (own.length > 1) for (const [i, j] of [[0, 1], [1, 0]]) if (own[i][2] < .1 && own[j][2] > .1) { const k = (.1 - own[i][2]) / (own[j][2] - own[i][2]); own[i] = own[i].map((v, a) => lerp(v, own[j][a], k)); }
+  const at = own.map(o => [wide() / 2 + o[0] / o[2] * q, tall() / 2 - o[1] / o[2] * q]), end = at[at.length - 1], [a, b, c] = s.children;
+  if (own.some(o => o[2] < .099)) return s.toggleAttribute("hidden", true);
+  for (const [k, v] of Object.entries({x1: at[0][0], y1: at[0][1], x2: end[0], y2: end[1]})) a.setAttribute(k, v);
+  b.setAttribute("d", at.map(p => `M${p[0] - 5} ${p[1]}h10M${p[0]} ${p[1] - 5}v10`).join(""));
+  c.setAttribute("x", (at[0][0] + end[0]) / 2); c.setAttribute("y", (at[0][1] + end[1]) / 2 - 10);
+  c.textContent = t.p.length > 1 ? `≈ ${(Math.round(hyp(...t.p[0].map((v, i) => v - t.p[1][i])) * 100) / 100).toFixed(2)} m` : "";
 }
 /* On a phone the panel is a sheet with tabs. */
 const TABS = ["light", "finish", "place", "note"].filter(k => k === "finish" ? D.surfaces.length : k !== "note" || D.offer);
@@ -587,7 +740,7 @@ $("ask").onsubmit = e => { e.preventDefault(); const t = $("say").value; $("say"
 addEventListener("keydown", e => {
   if (e.target.matches("input") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if ("wasd".includes(k) && k.length === 1 || k.startsWith("arrow")) { halt(); S.keys.add(k); e.preventDefault(); } else if (k === "escape") { S.pinning = false; cv.classList.remove("pin"); tell("", 0); tab(null); halt(); }
+  if ("wasd".includes(k) && k.length === 1 || k.startsWith("arrow")) { halt(); S.keys.add(k); e.preventDefault(); } else if (k === "escape") { S.pinning = false; S.tape = null; if ($("tape")) $("tape").classList.remove("on"); act("sides", {at: null}); cv.classList.remove("pin"); tell("", 0); tab(null); halt(); }
 });
 addEventListener("keyup", e => S.keys.delete(e.key.toLowerCase())); addEventListener("blur", () => S.keys.clear()); addEventListener("resize", () => need = true);
 const first = recall(), p0 = D.places[first];
@@ -600,7 +753,7 @@ load().then(async () => { await develop(first); S.k = photos[first].some(loaded)
 /* For assistants: what can be done here, and doing it. The same list the panel uses. */
 window.formamill = {
   describe: () => ({title: D.title, places: D.places.map((p, i) => ({place: i, name: p.label, caption: p.caption})), surfaces: D.surfaces.map(t => ({surface: t.id, name: t.label, choices: t.choices.map(c => c.name)})), actions: Object.fromEntries(Object.entries(ACTIONS).map(([k, a]) => [k, a.about]))}),
-  state: () => ({ready, x: S.x, y: S.y, yaw: S.yaw, pitch: S.pitch, place: S.place, light: S.w, finishes: S.fin, notes: S.notes, glow: S.warm, photo: S.k, apart: S.apart, walking: !!S.path, tour: !!S.tour, frames: S.frames}),
+  state: () => ({ready, x: S.x, y: S.y, yaw: S.yaw, pitch: S.pitch, place: S.place, light: S.w, finishes: S.fin, notes: S.notes, glow: S.warm, photo: S.k, apart: S.apart, walking: !!S.path, tour: !!S.tour, frames: S.frames, fov: S.fov, sides: S.cut, person: S.person, shadows: S.ao}),
   act, answer,
 };
 })();

@@ -36,7 +36,7 @@ FINISH_NAMES = (
     "black-metal")
 ROOMS = ("daylight", "boutique", "loft", "studio")
 LIGHTS = ("morning", "noon", "evening", "night")
-MAX_SHAPES, MAX_POINTS, MAX_MODELS, MAX_ITEMS = 48, 64, 64, 200
+MAX_SHAPES, MAX_POINTS, MAX_MODELS, MAX_ITEMS, MAX_MATERIALS = 48, 64, 64, 200, 64
 MAX_MESH_TEXT, MAX_MESH_TOTAL = 900_000, 4_000_000
 LIMIT = 10_000_000                       # 10 m
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -60,9 +60,29 @@ def _point(value, n):
     return isinstance(value, list) and len(value) == n and all(_int(v, -LIMIT, LIMIT) for v in value)
 
 
-def _finish(value, where):
-    _need(value in FINISH_NAMES or isinstance(value, str) and COLOR.match(value),
-          f"{where}: use a listed finish or a colour such as #B58965.")
+def is_finish(value, materials=()):
+    """A listed finish, a material of this project or a built-in material."""
+    if not isinstance(value, str):
+        return False
+    if value in FINISH_NAMES or value in materials:
+        return True
+    from .render.library import BUILTIN
+    return value in BUILTIN
+
+
+def _finish(value, where, materials=()):
+    _need(isinstance(value, str) and COLOR.match(value) or is_finish(value, materials),
+          f"{where}: use a listed finish, a material of this project or a colour such as #B58965.")
+
+
+def recipe(value, materials):
+    """The recipe behind a finish, or None for a listed finish or a colour."""
+    if not isinstance(value, str) or value in FINISH_NAMES or value.startswith("#"):
+        return None
+    if value in materials:
+        return materials[value]["recipe"]
+    from .render.library import BUILTIN
+    return BUILTIN[value]["recipe"] if value in BUILTIN else None
 
 
 def check_shape(row, where):
@@ -305,6 +325,18 @@ def check_project(p):
         if "mesh" in model:
             total += len(model["mesh"]["points"]) + len(model["mesh"]["triangles"])
     _need(total <= MAX_MESH_TOTAL, "The imported models are too large for one project. Remove one first.")
+    materials = p.get("materials", {})
+    _need(isinstance(materials, dict) and len(materials) <= MAX_MATERIALS, f"Use up to {MAX_MATERIALS} project materials.")
+    if materials:
+        from .domain import DesignError
+        from .render.library import check_material
+        for key, material in materials.items():
+            _need(key not in FINISH_NAMES, "That name belongs to a listed finish. Choose another ID.")
+            try:
+                same = check_material(key, material) == material
+            except DesignError as exc:
+                raise ModelError(str(exc)) from exc
+            _need(same, f"{key}: invalid material.")
     items = p.get("decor", {})
     _need(isinstance(items, dict) and len(items) <= MAX_ITEMS, f"Use up to {MAX_ITEMS} decor items.")
     for key, item in items.items():
@@ -316,11 +348,11 @@ def check_project(p):
               and all(_int(v, -100_000_000, 100_000_000) for v in item["origin"]), f"{key}: invalid position.")
         _need(_int(item["turn"], 0, 359) and _int(item["scale"], 10, 1000), f"{key}: invalid turn or scale.")
         if "finish" in item:
-            _finish(item["finish"], key)
+            _finish(item["finish"], key, materials)
     for key, d in p["definitions"].items():
         if "fittings" in d:
             check_fittings(p, key, d)
-    check_look(p.get("look", {}))
+    check_look(p.get("look", {}), materials)
     try:
         staging.check_staging(p)
     except staging.StagingError as exc:
@@ -334,11 +366,11 @@ def check_fittings(p, key, d):
         _need(isinstance(entry, dict) and "model" in entry and set(entry) <= {"model", "finish"}, f"{key}: invalid {part}.")
         _need(lookup(p, entry["model"])["kind"] == part, f"{key}: {entry['model']} is not a {part}.")
         if "finish" in entry:
-            _finish(entry["finish"], key)
+            _finish(entry["finish"], key, p.get("materials", {}))
     _need(d["family"] not in {"panel", "worktop"} or not fittings, "A loose board has no handles, legs or trim.")
 
 
-def check_look(look):
+def check_look(look, materials=()):
     _need(isinstance(look, dict) and set(look) <= {"room", "light", "cabinet_light", "finishes"}, "Invalid saved look.")
     _need(look.get("room", "daylight") in ROOMS and look.get("light", "noon") in LIGHTS
           and _int(look.get("cabinet_light", 0), 0, 150), "Invalid room or light.")
@@ -346,7 +378,7 @@ def check_look(look):
     _need(isinstance(finishes, dict) and len(finishes) <= 24, "Use up to 24 saved finishes.")
     for target, spec in finishes.items():
         _need(isinstance(target, str) and 0 < len(target) <= 160 and isinstance(spec, dict)
-              and spec.get("finish") in FINISH_NAMES
+              and is_finish(spec.get("finish"), materials)
               and set(spec) <= {"finish", "color", "roughness", "grain_scale"}, "Invalid saved finish.")
         _need("color" not in spec or isinstance(spec["color"], str) and COLOR.match(spec["color"]),
               "Use an sRGB colour such as #B58965.")
@@ -421,10 +453,11 @@ def visual(p, fittings):
               **({"finish": item["finish"]} if "finish" in item else {})}
              for key, item in sorted(p.get("decor", {}).items())]
     placed = [*fittings, *items]
-    if not placed and not p.get("look") and not p.get("staging"):
+    if not placed and not p.get("look") and not p.get("staging") and not p.get("materials"):
         return None
     return {**({"staging": p["staging"]} if p.get("staging") else {}), "look": p.get("look", {}), "placements": placed,
-            "models": {key: lookup(p, key) for key in sorted({row["model"] for row in placed})}}
+            "models": {key: lookup(p, key) for key in sorted({row["model"] for row in placed})},
+            **({"materials": p["materials"]} if p.get("materials") else {})}
 
 
 # ------------------------------------------------------------------------------------------ what an agent reads
@@ -433,8 +466,16 @@ def guide(p=None):
     models = {**CATALOG, **((p or {}).get("models", {}))}
     listed = {kind: {key: [round(v / 1000) for v in size(m)] for key, m in models.items() if m["kind"] == kind}
               for kind in KINDS}
+    from .render import library, recipes
     return {
         "models_mm": listed, "finishes": list(FINISH_NAMES),
+        "materials": [*library.BUILTIN, *(p or {}).get("materials", {})],
+        "material_recipe": "SetFinish takes a listed finish or a material. When none fits, write one with DefineMaterial, then use its id in "
+                           "the same batch. base sets the pattern: " + ", ".join(recipes.BASES) + ". color is the ground, second the veins, "
+                           "chips, joints or weft. Keep contrast below .7 and real sizes: a marble slab repeats every 2000 to 3000 mm. "
+                           "Fields left out get good defaults. A made material is a visual idea, never a product that can be ordered.",
+        "material_example": {"action": "DefineMaterial", "id": "warm-gold-marble", "label": "Warm marble, thin gold veins", "base": "marble",
+                             "color": "#efe8dc", "second": "#b08a4e", "contrast": 0.5, "detail": 0.8, "gloss": 0.35, "angle": 35},
         "frame": "x right, y towards the back wall, z up. A handle is centred on its mounting face, runs along x and "
                  "sticks out along -y. A leg, decor or appliance stands on z=0, centred. Trim starts at x=0, is 1000 mm "
                  "long and is stretched to the cabinet width.",

@@ -27,11 +27,16 @@ from ..domain import DesignError, digest
 MODES = ("thumbnails", "photos", "living", "tour")
 WIDTHS = {"draft": 960, "standard": 1920, "fine": 3840}
 SHAPES = {"16:9": 16 / 9, "3:2": 3 / 2, "4:3": 4 / 3, "1:1": 1., "4:5": 4 / 5, "9:16": 9 / 16}
+FLOORS = ("planks", "parquet", "plain", "marble", "concrete", "keep")
 TEXT = {"type": "string", "maxLength": 200}
 SCHEMA = record({"mode": choices(*MODES)}, {
     "scenes": array(number(0, 999), 1, 60), "rooms": array(number(0, 999), 0, 24), "quality": choices(*WIDTHS),
     "aspect": choices(*SHAPES), "exposure": number(-3, 3, "number"), "tone": choices("photo", "true"),
-    "floor": choices("planks", "parquet", "plain", "marble", "concrete", "keep"), "ceiling": BOOL,
+    "floor": {"type": "string", "maxLength": 48}, "ceiling": BOOL,
+    "sun": choices("auto", "morning", "midday", "low", "none"), "lamps": choices("file", "warm", "neutral", "cool"), "edges": BOOL,
+    "blur": number(0, 1, "number"), "glow": number(0, 3, "number"), "window": BOOL, "decor": BOOL, "measure": BOOL, "samples": BOOL, "compose": choices("saved", "straight", "eye", "detail"),
+    "mine": array(record({"key": TEXT, "name": TEXT, "group": TEXT, "order": TEXT, "swatch": TEXT}, {}), 0, 200),
+    "own": {"type": "object"}, "pictures": {"type": "object"},
     "lights": record({}, {k: BOOL for k in ("daylight", "ceiling", "cabinet", "file")}),
     "strength": record({}, {k: number(0, 3, "number") for k in ("daylight", "ceiling", "cabinet", "file")}),
     "materials": {"type": "object", "additionalProperties": TEXT},
@@ -39,14 +44,29 @@ SCHEMA = record({"mode": choices(*MODES)}, {
     "places": {"type": "array", "maxItems": 12, "items": {"type": "object"}}, "language": choices("zh", "zh-Hant", "en"),
 })
 DEFAULTS = {"quality": "standard", "aspect": "16:9", "exposure": 0, "tone": "photo", "floor": "planks", "ceiling": True,
-            "lights": {}, "strength": {}, "materials": {}, "repaint": [], "names": False, "language": "zh", "rooms": []}
+            "lights": {}, "strength": {}, "materials": {}, "repaint": [], "names": False, "language": "zh", "rooms": [],
+            "sun": "auto", "lamps": "file", "edges": True, "blur": 0, "glow": 1, "window": True, "decor": False, "compose": "saved", "samples": True, "own": {}, "pictures": {}, "mine": []}
+TARGET = .25                                             # middle brightness of a photo. Leaves room for shading on white things
+STAGE = ("floor", "ceiling", "lights", "materials", "sun", "lamps", "edges", "decor", "own", "pictures")   # what a stage is built from
 
 
 def job(value):
     check(SCHEMA, value, "photograph")
+    from . import recipes
     from .guess import KINDS
-    if set(value.get("materials", {}).values()) - set(KINDS):
-        raise DesignError("Choose a surface kind from: " + ", ".join(KINDS))
+    from .library import BUILTIN
+    own, pictures = value.get("own", {}), value.get("pictures", {})
+    for key, row in pictures.items():
+        if not isinstance(row, dict) or set(row) - {"file", "size_mm", "gloss", "kind"} or not isinstance(row.get("file"), str) \
+                or type(row.get("size_mm")) not in (int, float) or not 20 <= row["size_mm"] <= 10000 or row.get("kind", "wood") not in KINDS \
+                or type(row.get("gloss", .5)) not in (int, float) or not 0 <= row.get("gloss", .5) <= 1:
+            raise DesignError(f"{key}: give a picture and its real width in millimetres.")
+    value = {**value, "own": {key: recipes.check(recipe) for key, recipe in own.items()}}
+    known = {*BUILTIN, *own, *pictures}
+    if set(value.get("materials", {}).values()) - {*KINDS, *known}:
+        raise DesignError("Choose a library material or a surface kind from: " + ", ".join(KINDS))
+    if value.get("floor", "planks") not in {*FLOORS, *known}:
+        raise DesignError("Choose a floor from: " + ", ".join(FLOORS) + ", or a library material.")
     result = {**DEFAULTS, **value}
     if result["lights"] and not any(result["lights"].get(k, True) for k in ("daylight", "ceiling", "cabinet", "file")):
         raise DesignError("Leave at least one light on.")
@@ -57,17 +77,18 @@ def prepare(scene, spec):
     """The stage with its cameras and balanced light. What was measured is kept beside the cached file."""
     from .skp_stage import SkpStage
 
-    keys = ("floor", "ceiling", "lights", "materials")
-    stage = SkpStage(scene, {k: spec[k] for k in keys})
-    objects = stage.objects()
-    saved = scene.folder / f"stage-{digest({k: spec[k] for k in keys})[:16]}.json"
+    stage = SkpStage(scene, {k: spec[k] for k in STAGE})
+    objects = stage.decorate(stage.objects())
+    saved = scene.folder / f"stage-{digest([5, {k: spec[k] for k in STAGE}])[:16]}.json"
     try:
         known = json.loads(saved.read_text(encoding="utf-8"))
-        pages, stage.gains = known["pages"], known["gains"]
+        pages, stage.gains, stage.sun = known["pages"], known["gains"], known["sun"]
+        stage.level = stage.gains.get("daylight", 1.)
     except (OSError, ValueError, KeyError):
         pages = stage.cameras(objects)
+        stage.aim(objects, pages)
         stage.balance(pages, objects)
-        saved.write_text(json.dumps({"pages": pages, "gains": stage.gains}), encoding="utf-8")
+        saved.write_text(json.dumps({"pages": pages, "gains": stage.gains, "sun": None if stage.sun is None else [float(v) for v in stage.sun]}), encoding="utf-8")
     for group, k in spec["strength"].items():
         stage.gains[group] *= k
     return stage, objects, pages
@@ -79,8 +100,8 @@ def _named(name):
 
 def run(source, output, spec, cache, *, device="auto"):
     from ..skp_scene import load
-    from . import lights
-    from .device import choose, flat_colours, on_gpu, trace, wants_colours
+    from . import lens, lights
+    from .device import Aside, choose, flat_colours, look, on_gpu, rays, wants_colours
     from .tone import meter, to_bytes
 
     started = time.perf_counter()
@@ -97,7 +118,7 @@ def run(source, output, spec, cache, *, device="auto"):
     manifest = {"kind": "sketchup-photo", "source": Path(source).name, "source_sha256": scene.folder.name.rsplit("-", 1)[0],
                 "settings": spec, "device": device, "scenes": [
                     {"index": i, "name": p["name"], **({"blocked": True} if p.get("blocked") else {})} for i, p in enumerate(pages)],
-                "guesses": lights.describe(stage.found), "report": scene.info["report"], "files": [],
+                "guesses": lights.describe(stage.found) + ([{"id": "sun", "count": 1, "source": "guess"}] if stage.sun is not None else []), "report": scene.info["report"], "files": [],
                 "materials": _materials(stage)}
 
     def keep(name, image, **options):
@@ -128,20 +149,43 @@ def run(source, output, spec, cache, *, device="auto"):
         small = spec["mode"] == "thumbnails"
         width = 320 if small else WIDTHS[spec["quality"]]
         size = width, 2 * round(width / SHAPES["16:9" if small else spec["aspect"]] / 2)
-        spp = {"draft": 48, "standard": 192, "fine": 256}[spec["quality"]] if on_gpu() else {"draft": 8, "standard": 24, "fine": 40}[spec["quality"]]
+        spp = {"draft": 48, "standard": 128, "fine": 256}[spec["quality"]] if on_gpu() else {"draft": 8, "standard": 24, "fine": 40}[spec["quality"]]
         spp = (32 if on_gpu() else 6) if small else spp
         lit, flat = stage.lit(objects=objects), stage.flat_scene() if wants_colours() else None
-        for number, page in enumerate(chosen, 1):
-            colours = flat_colours(flat, stage.sensor(page, *size), 4 if on_gpu() else 2) if flat else None
-            pixels, _, _ = trace(lit, stage.sensor(page, *size), size, spp,
-                                 {"type": "path", "max_depth": 6 if small else 10, "rr_depth": 5}, fast=small, colours=colours)
-            data = to_bytes(pixels, meter(pixels, target=.30) + spec["exposure"], spec["tone"])
-            index = pages.index(page)
-            if small:
-                keep(f"{index}.jpg", Image.fromarray(data), quality=82)
-            else:
-                keep(f"{index:02d} {_named(page['name'])}.png", Image.fromarray(data), compress_level=4)
-            print(f"progress {number}/{len(chosen)}", flush=True)
+        clear, sun = None, stage.sunlit(objects)
+        outdoors = view_outside = None
+        if spec["window"] and "daylight" in stage.groups() and not stage.found["layout"]:
+            sky = stage.emitters("daylight", stage.gains["daylight"])["sky"]
+            outdoors, view_outside = lens.outside(stage.opaque(objects), sky), np.array(sky["bitmap"])
+        def finished(number, page):
+            def then(pixels):
+                stops = meter(pixels, target=TARGET) + spec["exposure"]
+                if not small:
+                    pixels = lens.glow(pixels, stops, lens.GLOW * spec["glow"])
+                data = to_bytes(pixels, stops, spec["tone"])
+                index = pages.index(page)
+                if small:
+                    keep(f"{index}.jpg", Image.fromarray(data), quality=82)
+                else:
+                    keep(f"{index:02d} {_named(page['name'])}.png", Image.fromarray(data), compress_level=4)
+                print(f"progress {number}/{len(chosen)}", flush=True)
+            return then
+
+        with Aside() as aside:
+            for number, page in enumerate(chosen, 1):
+                view = page if small else stage.compose(page, spec["compose"])
+                looks = [view]
+                if spec["blur"] and not small:
+                    near = view.get("clip", .02)        # SketchUp cuts away what is closer than this, so do not focus on it
+                    depth = look(clear := clear or stage.clear(objects), view, 48, 27, (near,))[2][0][9:18, 16:32]
+                    looks = lens.positions(view, spec["blur"], near + float(np.median(depth[depth > 0])) if (depth > 0).any() else 3.)
+                eyes = [stage.sensor(p, *size) for p in looks]
+                colours = np.mean([flat_colours(flat, eye, max(1, (4 if on_gpu() else 2) // len(eyes))) for eye in eyes], axis=0) if flat else None
+                sky = outdoors
+                if sky and on_gpu() and not small and not lens.seen(sky, stage.sensor(view, size[0] // 4, size[1] // 4)):
+                    sky = None
+                aside.do(rays(lit, eyes, size, spp, {"type": "path", "max_depth": 6 if small else 10, "rr_depth": 5}, fast=small, colours=colours,
+                              sun=sun, sky=sky, hold=lambda raw: lens.window(view_outside, meter(raw, target=TARGET) + spec["exposure"]))[0], finished(number, page))
     manifest["seconds"] = round(time.perf_counter() - started, 1)
     (output / "photo-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return manifest
@@ -150,12 +194,15 @@ def run(source, output, spec, cache, *, device="auto"):
 def _tour(stage, objects, pages, spec, output, cache):
     """Ticked scenes are the places to stop. With ``auto``, or none ticked, good places are found."""
     from .tour import make, story
-    from .tour.space import from_sketch
+    from .tour.space import from_sketch, sample
 
     places = spec.get("places") or ([] if spec.get("auto") else [{"scene": n} for n in spec.get("scenes", [])[:story.MAX_PLACES]])
-    words = story.story({"title": spec.get("title", ""), "language": spec["language"], "places": places, "names": False})
-    space = from_sketch(stage, objects, pages, _targets(stage, spec))
-    key = [stage.scene.folder.name, {k: spec[k] for k in ("floor", "ceiling", "lights", "materials", "strength")}]
+    words = story.story({"title": spec.get("title", ""), "language": spec["language"], "places": places, "names": False, "measure": spec.get("measure", False)})
+    rows = _targets(stage, spec)
+    for row in rows:
+        row["choices"] = [{**c, "material": sample(c["key"], spec["own"], spec["pictures"])} if "key" in c else c for c in row["choices"]]
+    space = from_sketch(stage, objects, pages, rows, spec["window"])
+    key = [stage.scene.folder.name, {k: spec[k] for k in (*STAGE, "strength")}]
     return make.tour(space, words, dict(enumerate(pages)), output, offer=spec.get("offer"), cache=cache, key=key, quality=spec["quality"], exposure=spec["exposure"],
                      folder=spec.get("folder", False))
 
@@ -175,9 +222,14 @@ def _materials(stage):
             m = stage.scene.info["materials"][index]
             colour = m["color"]
             if "picture" in m and (pixels := stage._picture(m)[0]) is not None:
-                mean = pixels.reshape(-1, 3).mean(axis=0)
+                mean = pixels[::4, ::4].reshape(-1, 3).mean(axis=0)
                 colour = np.rint(255 * np.where(mean < .0031308, 12.92 * mean, 1.055 * mean ** (1 / 2.4) - .055)).astype(int).tolist()
-            rows.append({"name": m["name"], "color": "#%02x%02x%02x" % tuple(colour), "kind": kind(m["name"]),
+            own = stage.dresses[index]
+            if own.material is None and not own.why == "person":
+                guessed = own.kind, own.why
+            else:                                        # what we would say without the person's choice
+                guessed = kind(m["name"]), "name" if kind(m["name"]) else ""
+            rows.append({"name": m["name"], "color": "#%02x%02x%02x" % tuple(colour), "kind": guessed[0], "why": guessed[1],
                          "picture": "picture" in m, "area_m2": round(size, 1), "glass": stage._glass(index)})
     return rows
 
@@ -190,8 +242,27 @@ def _plain_label(name, number, zh):
     return f"{words.get(kind(name), ('Finish', '材质'))[zh]} {number}"
 
 
-def targets(materials, names, language="zh", show_names=False):
-    """What a customer may repaint, from rows of ``_materials``. ``floor`` is the floor we added."""
+# Library materials offered for each kind of surface in a tour.
+SAMPLES = {"wood": ("oak-natural", "oak-smoked", "walnut-warm"), "marble": ("marble-white", "marble-black", "terrazzo"), "tile": ("tile-white", "tile-green", "tile-stone"),
+           "fabric": ("linen-natural", "wool-grey", "boucle-white"), "leather": ("leather-tan", "leather-black", "linen-natural"),
+           "steel": ("steel-brushed", "brass-brushed", "metal-black"), "brass": ("brass-brushed", "steel-brushed", "metal-black"),
+           "floor": ("boards-oak", "boards-herringbone", "tile-stone"), None: ("oak-natural", "walnut-warm", "marble-white")}
+
+
+def samples(kind, language, mine=()):
+    """Rows a visitor can choose. ``order`` names a product that can be bought, or nothing. ``mine`` are the person's own."""
+    from .library import BUILTIN, words
+    from .recipes import face
+    wanted = {BUILTIN[k]["group"] for k in SAMPLES.get(kind, SAMPLES[None])}
+    own = [{k: m[k] for k in ("name", "key", "order", "swatch")} for m in mine if m["group"] in wanted][:6]
+    return own + [{"name": words(k, BUILTIN[k], language), "key": k, "order": BUILTIN[k].get("product", "") if BUILTIN[k]["status"] == "order" else "",
+             "swatch": face(BUILTIN[k]["recipe"])}
+            for k in SAMPLES.get(kind, SAMPLES[None])]
+
+
+def targets(materials, names, language="zh", show_names=False, library=False, mine=()):
+    """What a customer may repaint, from rows of ``_materials``. ``floor`` is the floor we added. ``library`` adds real
+    materials, which a tour can show and flat photos cannot."""
     from . import living
     from .offer import PICTURED
     zh, known, result = language != "en", {m["name"]: m for m in materials}, []
@@ -204,7 +275,9 @@ def targets(materials, names, language="zh", show_names=False):
             text = name if show_names else _plain_label(name, number, zh)
         else:
             raise DesignError(f"This file has no surface called {name}.")
-        result.append({"id": name, "label": text, "swatch": row["color"], "choices": living.default_choices(row["picture"], zh)})
+        more = samples("floor" if name == "floor" else row["kind"], language, mine) if library else []
+        plain = [c for c in living.default_choices(row["picture"], zh) if c["name"] not in {m["name"] for m in more}]
+        result.append({"id": name, "label": text, "swatch": row["color"], "choices": more + plain})
     return result
 
 
@@ -212,7 +285,8 @@ def _targets(stage, spec):
     if "floor" in spec["repaint"] and stage.floor is None:
         raise DesignError("This file already has a floor.")
     index = {m["name"]: i for i, m in enumerate(stage.scene.info["materials"])}
-    return [{**t, "id": index.get(t["id"], t["id"])} for t in targets(_materials(stage), spec["repaint"], spec["language"], spec["names"])]
+    return [{**t, "id": index.get(t["id"], t["id"])} for t in targets(_materials(stage), spec["repaint"], spec["language"], spec["names"],
+                                                                        spec["mode"] == "tour" and spec["samples"], spec["mine"])]
 
 
 def main(argv=None):

@@ -13,7 +13,7 @@ from .device import on_gpu
 from .palette import FABRICS, LAMPS, SETS, TEXTURES, TIMES
 from . import room, slot
 from .solids import board_mesh, mesh, rounded_box
-from .surfaces import model_uv, varied
+from .surfaces import model_uv, textured, varied
 
 
 class Scene:
@@ -38,10 +38,11 @@ class Scene:
         self.props = []
         ops = {o["operation_id"]: o for o in compiled["operations"]}
         overrides = {o["target"]: o for o in recipe["finishes"]}
+        self.made = (compiled.get("visual") or {}).get("materials", {})
         for row in layout.rows:
             if slot(row) in without:
                 continue
-            surface = varied(finish(row, compiled.get("visual_materials", {}), overrides), row["part_id"])
+            surface = varied(finish(row, compiled.get("visual_materials", {}), overrides, self.made), row["part_id"])
             pos, normals, uv = board_mesh(row, ops)
             self.finishes[row["part_id"]] = surface.name
             self.groups[surface].append((pos @ layout.axes.T - layout.origin, normals @ layout.axes.T,
@@ -70,8 +71,8 @@ class Scene:
         for row, shapes in placed({**self.visual, "placements": rows}):
             out = []
             for name, pos, normal, local in shapes:
-                surface = named(name)
-                uv = model_uv(local) if surface.name in TEXTURES or surface.name in FABRICS else np.zeros((len(pos), 2))
+                surface = named(name, self.made)
+                uv = model_uv(local) if textured(surface) or surface.name in FABRICS else np.zeros((len(pos), 2))
                 out.append((surface, (pos / 1000 @ axes - self.layout.origin, normal @ axes,
                                       texture_uv(surface, uv, row["id"]))))
             result.append((row, out))

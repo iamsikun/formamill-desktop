@@ -18,7 +18,7 @@ from . import SLOTS, dimensions
 
 TEXT = {"type": "string", "maxLength": 200}
 SCHEMA = record({"mode": choices("tour", "living", "looks")}, {
-    "settings": {"type": "object"}, "repaint": array(choices(*SLOTS), 0, 3), "xray": BOOL, "around": BOOL, "apart": BOOL, "folder": BOOL,
+    "settings": {"type": "object"}, "repaint": array(choices(*SLOTS), 0, 3), "xray": BOOL, "around": BOOL, "apart": BOOL, "measure": BOOL, "folder": BOOL,
     "places": {"type": "array", "maxItems": 12, "items": {"type": "object"}}, "names": BOOL,
     "note": TEXT, "title": TEXT, "language": choices("zh", "zh-Hant", "en"),
     "offer": {"type": "object"}, "ideas": array({"type": "object"}, 1, 30), "count": number(1, 27), "seed": number(0, 10**6)})
@@ -78,20 +78,20 @@ def living(compiled, spec, output, *, cache=None, **images):
 def tour(compiled, spec, output, *, cache=None, **images):
     from .board_stage import BoardStage
     from .offer import targets as finish_targets
-    from .surfaces import Surface
+    from .surfaces import named
     from .tour import make, story
     from .tour.space import from_design, painted
 
     staged = compiled.get("visual", {}).get("staging", {})
     language = spec.get("language", "zh")
-    words = story.from_project(staged.get("tour"), language=language, names=spec.get("names", False), apart=spec.get("apart", False),
+    words = story.from_project(staged.get("tour"), language=language, names=spec.get("names", False), apart=spec.get("apart", False), measure=spec.get("measure", False),
                                note=spec.get("note", ""), **{k: spec[k] for k in ("title", "places") if spec.get(k)},
                                **({"finishes": spec["repaint"]} if "repaint" in spec else {}))
     settings = {k: v for k, v in spec.get("settings", {}).items() if k not in ("focus", "camera", "canvas_view", "angle", "product_mask")}
     stage = BoardStage(compiled, {**settings, "views": ["overview"], "isolate": False}, **images, closed=True)
     recipe = stage.recipe
-    targets = finish_targets(compiled, recipe, words["finishes"], language)
-    shown = [{**t, "choices": [{**c, "material": painted(stage.source.materials, Surface(c["finish"]))} if c.get("swap") else c
+    targets = finish_targets(compiled, recipe, words["finishes"], language, library=True)
+    shown = [{**t, "choices": [{**c, "material": painted(stage.source.materials, named(c["finish"], stage.source.made))} if c.get("swap") else c
                                for c in t["choices"]]} for t in targets]
     space = from_design(stage, shown)
     saved = {p["name"]: p for p in space.starts if p.get("saved")}

@@ -1025,7 +1025,8 @@ class Actions:
         if path:
             from .agent_desktop import profile_path
             from .ui.views.skp_photos import show_skp_photos
-            show_skp_photos(main_window(), self._worker(), path, profile_path() / "sketchup-cache")
+            show_skp_photos(main_window(), self._worker(), path, profile_path() / "sketchup-cache",
+                            lambda: ((shell.context.project() or {}) if (shell := _shell()) is not None else {}).get("materials"))
 
     def import_reference(self):
         path = _file(local("Open SKP reference", "打开 SKP 参考"), "SketchUp (*.skp)")

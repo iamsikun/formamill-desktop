@@ -8,18 +8,26 @@ import mitsuba as mi
 import numpy as np
 from PIL import Image
 
-from . import guess, lights
+from . import dress, edges, lights
 from .device import develop, identify, look, on_gpu, page_sensor
-from .materials import Materials, rgb
+from .materials import Materials, rgb, worn
 from .surfaces import Surface, linear
 from .tone import meter
 
 T = mi.ScalarTransform4f
 MAX_PICTURE = 2048
 # How much of the picture's middle brightness each group should give by default.
-SHARES = {"daylight": .34, "ceiling": .42, "cabinet": .19, "file": .05}
+SHARES = {"daylight": .36, "ceiling": .46, "cabinet": .13, "file": .05}
 FLOORS = ("planks", "parquet", "plain", "marble", "concrete", "keep")
-DEFAULTS = {"floor": "planks", "ceiling": True, "lights": {}, "materials": {}, "tone": "photo", "exposure": 0.}
+DEFAULTS = {"floor": "planks", "ceiling": True, "lights": {}, "materials": {}, "tone": "photo", "exposure": 0.,
+            "sun": "auto", "lamps": "file", "edges": True, "decor": False, "own": {}, "pictures": {}}
+# Heights to try for the sun. Its direction is the one that brings most light to what the saved scenes show.
+SUNS = {"morning": ((24,), (1., .80, .58), 1.), "auto": ((22, 34, 46), (1., .90, .76), 1.), "midday": ((56,), (1., .96, .88), 1.15), "low": ((13,), (1., .62, .34), .8)}
+SUN = 30.                                # against a room of middle brightness 1, so a sunny patch is clearly bright but not white
+TINTS = (1., .955, .885), (1., .87, .69) # room lamps and strips as a camera set for indoor light shows them
+GLOSS = {"planks": .30, "parquet": .28}  # lacquered boards, which mirror the windows softly
+LAMPS = {"file": None, "warm": (1., .72, .44), "neutral": lights.NEUTRAL, "cool": (.90, .97, 1.10)}
+BEAM = .55                               # share of a ceiling lamp's light that leaves as a beam
 
 
 def _hls(rgb_values):
@@ -54,31 +62,54 @@ def retint(pixels, colour, mode):
     return _from_hls(hue + h1 - h0, np.clip(light + l1 - l0, 0, 1), np.clip(sat + s1 - s0, 0, 1))
 
 
-def sky(width=1024, skyline=True):
-    """A soft view for windows: pale sky, a hazy skyline far away and dim ground. Made here, so nothing to download."""
+def _noise(rng, high, width, cells):
+    """Soft random values 0..1 that repeat from left to right."""
+    grid = rng.random((max(2, round(cells * high / width)) + 1, cells))
+    y, x = np.linspace(0, len(grid) - 1.001, high), np.arange(width) * cells / width
+    a, b = y.astype(int), x.astype(int)
+    v, u = (y - a)[:, None], x - b
+    u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
+    c = (b + 1) % cells
+    return (grid[a][:, b] * (1 - u) + grid[a][:, c] * u) * (1 - v) + (grid[a + 1][:, b] * (1 - u) + grid[a + 1][:, c] * u) * v
+
+
+def sky(width=2048, skyline=True):
+    """A soft view for windows: pale sky with thin clouds, houses and trees across the street, light pavement. As out of
+    focus as it is behind a sharp room. Made here, so nothing to download."""
     high = width // 2
     y = np.linspace(1, -1, high)[:, None]                # +1 straight up
-    up, down = np.clip(y, 0, 1) ** .55, np.clip(-y, 0, 1) ** .35
-    horizon, zenith, ground = np.array([1.15, 1.12, 1.06]), np.array([.62, .82, 1.15]), np.array([.17, .18, .16])
-    rows = np.where(y >= 0, horizon + (zenith - horizon) * up, .62 * horizon + (ground - .62 * horizon) * down)
-    image = np.repeat(rows[:, None], width, axis=1)
     if not skyline:                                      # an even studio light
-        level = .55 + .45 * np.clip(np.linspace(1, -1, high), 0, 1)[:, None, None]
+        level = .55 + .45 * np.clip(y, 0, 1)[..., None]
         return (np.ones((high, width, 3)) * level * [1.02, 1., .97]).astype(np.float32)
-    rng, x = np.random.default_rng(5), 0
-    while x < width:                                     # far blocks first in tone, then blurred together
-        w = int(rng.integers(5, 20))
-        tall = int(high * rng.uniform(.008, .06) * (1.5 if rng.random() < .16 else 1))
-        tone = rng.uniform(.52, .88) * np.array([.95, .99, 1.05])
-        image[high // 2 - tall:high // 2 + 4, x:x + w] = tone
-        x += int(w * rng.uniform(.7, 1.1))
-    trees = (high * (.004 + .005 * abs(np.sin(np.arange(width) * .13) + .6 * np.sin(np.arange(width) * .051)))).astype(int)
-    for x, tall in enumerate(trees):
-        image[high // 2 - tall:high // 2 + 5, x] = (.27, .32, .25)
-    kernel = np.exp(-(np.arange(-5, 6) / 1.6) ** 2)
+    up, down = np.clip(y, 0, 1) ** .55, np.clip(-y, 0, 1) ** .35
+    horizon, zenith, near, far = np.array([1.12, 1.12, 1.10]), np.array([.50, .74, 1.14]), np.array([.17, .18, .16]), np.array([.60, .59, .56])
+    rows = np.where(y >= 0, horizon + (zenith - horizon) * up, far + (near - far) * down)
+    image, rng = np.repeat(rows[:, None], width, axis=1), np.random.default_rng(5)
+    cloud = sum(_noise(rng, high, width, c) * k for c, k in ((14, .5), (34, .3), (80, .2)))
+    cloud = (np.clip((cloud - .46) * 3.2, 0, 1) * np.clip(y * 3, 0, 1))[..., None]
+    image += (np.array([1.28, 1.27, 1.25]) - image) * cloud * .75
+    row = np.arange(high)[:, None] - high // 2           # rows below the horizon
+    x, scale = 0, width / 1024
+    while x < width:                                     # houses, each with its own tone and rows of windows
+        w, tall = int(rng.integers(22, 62) * scale), int(high * rng.uniform(.035, .115))
+        tone = rng.uniform(.42, .86) * np.array([1.04, .98, .90]) ** rng.uniform(-.4, 1.4)
+        end = min(x + w, width)
+        block = np.broadcast_to(tone, (tall + int(4 * scale), end - x, 3)).copy()
+        step, wide = max(6, int(rng.integers(8, 12) * scale)), max(5, int(rng.integers(7, 11) * scale))
+        dark = (np.arange(len(block)) % step > step * .42)[:, None] & (np.arange(end - x) % wide > wide * .45)
+        block[dark] *= rng.uniform(.45, .7)
+        image[high // 2 - tall:high // 2 + int(4 * scale), x:end] = block
+        x = end + (int(rng.integers(0, 10) * scale) if rng.random() < .4 else 0)
+    crown = high * (.012 + .075 * np.clip(_noise(rng, 2, width, 26)[0] * 1.7 - .62, 0, 1) + .012 * _noise(rng, 2, width, 130)[0])
+    leaf = _noise(rng, high, width, 210) * .6 + _noise(rng, high, width, 420) * .4
+    tree = (row > -crown) & (row < 5 * scale) & (leaf > .3 + .25 * np.clip(-row / np.maximum(crown, 1), 0, 1))
+    green = np.array([.24, .33, .15]) * (.55 + 1.3 * leaf[..., None]) * (1 + .5 * np.clip(-row / (high * .06), 0, 1))[..., None]
+    image = np.where(tree[..., None], green, image)
+    sigma = 2.1 * scale
+    kernel = np.exp(-(np.arange(-int(3 * sigma), int(3 * sigma) + 1) / sigma) ** 2)
     kernel /= kernel.sum()
-    image = sum(k * np.roll(image, i - 5, axis=1) for i, k in enumerate(kernel))
-    image = sum(k * np.roll(image, i - 5, axis=0) for i, k in enumerate(kernel))
+    for axis in (1, 0):
+        image = sum(k * np.roll(image, i - len(kernel) // 2, axis=axis) for i, k in enumerate(kernel))
     return image.astype(np.float32)
 
 
@@ -94,8 +125,10 @@ class SkpStage:
         self.low, self.high = lights.bounds(scene, self.rows)
         eyes = [p["eye"] for p in scene.info["pages"]]
         self.found = lights.rig(scene, self.rows, eyes, self._free)
-        self.pictures, self.shapes, self.owners = {}, {}, {}
-        self.gains = dict.fromkeys(lights.GROUPS, 1.)
+        self.pictures, self.shapes, self.owners, self.rims = {}, {}, {}, {}
+        self.extra = {}                  # decoration on request: {name: (mesh, finish)}
+        self.sun = None                  # direction towards it, set by ``aim``
+        self.gains, self.level = dict.fromkeys(lights.GROUPS, 1.), 1.
         self._build()
 
     # ------------------------------------------------------------------ geometry
@@ -147,12 +180,16 @@ class SkpStage:
                     if not len(tri):
                         continue
             groups[int(front), int(back)].append((pos, normal, self.scene.uv[start:start + count], tri, int(owner)))
+        self._dress(groups)
         for (front, back), parts in groups.items():
             key = f"m{front + 1}x{back + 1}"
             offsets = np.cumsum([0, *(len(p[0]) for p in parts)])
             data = [np.concatenate([p[k] for p in parts]) for k in range(3)]
             data.append(np.concatenate([p[3] + o for p, o in zip(parts, offsets)]))
             self.shapes[key] = (data, front, back)
+            if self.recipe["edges"] and (radius := 0. if front < 0 or self._glass(front) else self.dresses[front].edge):
+                if self.dresses[front].alpha is None and (rim := edges.rounded(*data, radius)):
+                    self.rims["rim" + key] = rim, front
             self.owners[key] = np.cumsum([len(p[3]) for p in parts]), np.array([p[4] for p in parts])
         if self.found["add_floor"]:
             (x0, y0), (x1, y1) = self.found["box"]
@@ -160,6 +197,35 @@ class SkpStage:
             x0, y0, x1, y1, z = x0 - far, y0 - far, x1 + far, y1 + far, base - .002
             floor.append(np.array([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y0, z], [x1, y1, z], [x0, y1, z]]))
         self.floor = np.concatenate(floor) if floor else None
+
+    def _dress(self, groups):
+        """Decide what every material is, then lay real-size patterns on the parts that wear one."""
+        area, flat, height, thick = (defaultdict(float) for _ in range(4))
+        for (front, _), parts in groups.items():
+            for pos, normal, _, tri, _ in parts:
+                p = pos[tri]
+                size = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 2
+                up = size[abs(normal[tri[:, 0], 2]) > .9].sum()
+                area[front] += size.sum()
+                flat[front] += up
+                height[front] += up * (pos[:, 2].max() - self.found["base"])
+                thick[front] += size.sum() * np.ptp(pos[:, 2])
+        self.dresses, materials, chosen = {}, self.scene.info["materials"], self.recipe["materials"]
+        for i in {k for pair in groups for k in pair if k >= 0}:
+            m, pick = materials[i], chosen.get(materials[i]["name"])
+            pixels, alpha = self._picture(m) if "picture" in m else (None, None)
+            if pick and pick not in dress.guess.KINDS and m["opacity"] >= .95:
+                self.dresses[i] = dress.library_dress(pick, self.recipe["own"], self.recipe["pictures"])
+                continue
+            place = {"area": area[i], "flat": flat[i] / max(area[i], 1e-6), "height": height[i] / max(flat[i], 1e-6),
+                     "thick": thick[i] / max(area[i], 1e-6)}
+            self.dresses[i] = dress.from_file(m, pixels, alpha, place, pick if pick in dress.guess.KINDS else None)
+        for (front, back), parts in groups.items():
+            own = self.dresses.get(front)
+            if own is None or not own.metres:
+                continue
+            for n, (pos, normal, _, tri, owner) in enumerate(parts):
+                parts[n] = *dress.wrap(pos, normal, tri, own.metres, own.grain, owner + 2), owner
 
     @staticmethod
     def _mesh(name, data, *, bsdf=None, emitter=None):
@@ -190,13 +256,15 @@ class SkpStage:
                         image = image.convert("RGBA")
                         alpha = np.asarray(image, dtype=np.float32)[:, :, 3:] / 255
                         alpha = None if alpha.min() > .5 else np.ascontiguousarray(alpha)
-                    pixels = np.asarray(image.convert("RGB"), dtype=np.float32) / 255
+                    pixels = np.asarray(image.convert("RGB"))
             except (OSError, ValueError):
                 self.pictures[key] = None, None
                 return None, None
             if "retint" in material:
-                pixels = retint(pixels, np.asarray(material["color"]) / 255, material["retint"])
-            self.pictures[key] = np.clip(linear(pixels), 0, .88).astype(np.float32), alpha
+                pixels = linear(retint(pixels.astype(np.float32) / 255, np.asarray(material["color"]) / 255, material["retint"]))
+            else:                                       # a file has 256 levels, so look them up
+                pixels = linear(np.arange(256) / 255)[pixels]
+            self.pictures[key] = np.clip(pixels, 0, .88).astype(np.float32), alpha
         return self.pictures[key]
 
     def _glass(self, index):
@@ -205,22 +273,19 @@ class SkpStage:
     def _paint(self, index):
         """(colour as a renderer input, opacity map or None)."""
         if index < 0:
-            return rgb((.76, .75, .73)), None
-        material = self.scene.info["materials"][index]
-        if "picture" in material:
-            pixels, alpha = self._picture(material)
-            if pixels is not None:
-                return Materials.bitmap(pixels), None if alpha is None else Materials.bitmap(alpha)
-        return rgb(np.clip(linear(np.asarray(material["color"]) / 255), 0, .88)), None
+            return rgb(dress.PLAIN), None
+        own = self.dresses[index]
+        if own.pixels is None:
+            return rgb(own.color), None
+        return Materials.bitmap(own.pixels), None if own.alpha is None else Materials.bitmap(own.alpha)
 
     def _bsdf(self, index, override=None):
         """Without the two-sided wrapper."""
-        colour, _ = self._paint(index)
-        name = self.scene.info["materials"][index]["name"] if index >= 0 else ""
-        rough, metal, specular = guess.surface(name, self.recipe["materials"].get(name))
-        if override is not None:
-            colour = rgb(override)
-        return {"type": "principled", "base_color": colour, "roughness": rough, "metallic": metal, "specular": specular}
+        return self._spec(self.dresses[index] if index >= 0 else dress.Dress(), override)
+
+    @staticmethod
+    def _spec(own, override=None):
+        return worn(own, override, on_gpu())
 
     def _material(self, front, back, repaint):
         if self._glass(front) or front < 0 and self._glass(back):
@@ -237,9 +302,16 @@ class SkpStage:
         name = "plain" if self.found["add_floor"] and self.recipe["floor"] == "planks" else self.recipe["floor"]
         name = "plain" if name == "keep" else name
         n = len(self.floor)
+        if name not in FLOORS:                           # from the library
+            own = dress.library_dress(name, self.recipe["own"], self.recipe["pictures"])
+            data = self.floor, np.tile([0., 0., 1.], (n, 1)), self.floor[:, :2] / (own.metres or 1.), np.arange(n).reshape(-1, 3)
+            if flat:
+                return self._mesh("floor", data, emitter=mi.load_dict(
+                    {"type": "area", "radiance": rgb(own.color) if own.pixels is None else Materials.bitmap(own.pixels)}))
+            return self._mesh("floor", data, bsdf=mi.load_dict({"type": "twosided", "bsdf": self._spec(own, repaint)}))
         data = (self.floor, np.tile([0., 0., 1.], (n, 1)), self.floor[:, :2] / (1.942 if name == "planks" else
                 3.4 if name == "parquet" else 2.4), np.arange(n).reshape(-1, 3))
-        surface = Surface(name)
+        surface = Surface(name, roughness=GLOSS.get(name))
         if flat:
             return self._mesh("floor", data, emitter=mi.load_dict(
                 {"type": "area", "radiance": self.library.paint(surface)[0]}))
@@ -253,6 +325,10 @@ class SkpStage:
         result = {}
         for key, (data, front, back) in self.shapes.items():
             result[key] = self._mesh(key, data, bsdf=self._material(front, back, repaint))
+        for key, (data, front) in self.rims.items():
+            result[key] = self._mesh(key, data, bsdf=self._material(front, -1, repaint))
+        for key, (data, finish) in self.extra.items():
+            result[key] = self._mesh(key, data, bsdf=mi.load_dict({"type": "twosided", "bsdf": self.library.bsdf(Surface(finish))}))
         if self.floor is not None:
             result["floor"] = self._floor_shape(repaint=repaint.get("floor"))
         if self.found["add_ceiling"] and self.recipe["ceiling"]:
@@ -265,8 +341,11 @@ class SkpStage:
 
     def clear(self, objects):
         """The same shapes without panes, for asking what a pixel shows."""
-        return mi.load_dict({"type": "scene", **{k: v for k, v in objects.items() if k not in self.shapes or not (
-            self._glass(self.shapes[k][1]) or self.shapes[k][1] < 0 and self._glass(self.shapes[k][2]))}})
+        return mi.load_dict({"type": "scene", **self.opaque(objects)})
+
+    def opaque(self, objects):
+        return {k: v for k, v in objects.items() if k not in self.rims and (k not in self.shapes or not (
+            self._glass(self.shapes[k][1]) or self.shapes[k][1] < 0 and self._glass(self.shapes[k][2])))}
 
     def flat_scene(self, objects=None):
         """Plain colours for the denoiser. Clear panes are left out."""
@@ -283,6 +362,8 @@ class SkpStage:
             spec[key + "b"] = self._mesh(key + "b", (data[0], -data[1], data[2], data[3][:, ::-1]),
                                          emitter=mi.load_dict({"type": "area", "radiance": self._paint(
                                              back if back >= 0 and not self._glass(back) else front)[0]}))
+        for key, (data, finish) in self.extra.items():
+            spec[key] = self._mesh(key, data, emitter=mi.load_dict({"type": "area", "radiance": self.library.paint(Surface(finish))[0]}))
         if self.floor is not None:
             spec["floor"] = self._floor_shape(flat=True)
         return mi.load_dict(spec)
@@ -302,24 +383,133 @@ class SkpStage:
                         else T().translate(row["at"]) @ T().rotate([1, 0, 0], 180)) @ T().scale([row["size"][0] / 2, row["size"][1] / 2, 1]), "bsdf": {"type": "null"},
                     "emitter": {"type": "area", "radiance": rgb(np.multiply(tint, power * gain))}}
 
+        tone = LAMPS[self.recipe["lamps"]]
         if group == "daylight":
-            return {"sky": {"type": "envmap", "bitmap": mi.Bitmap(sky(skyline=not self.found["layout"]) * np.float32(3.2 * gain) * np.float32(lights.SKY)),
+            sun = {}
+            if self.sun is not None:
+                _, tint, power = SUNS[self.recipe["sun"]]
+                sun["sun"] = {"type": "directional", "direction": [-float(v) for v in self.sun], "irradiance": rgb(np.multiply(tint, SUN * power * gain / max(self.level, 1e-6)))}
+            return {**sun, "sky": {"type": "envmap", "bitmap": mi.Bitmap(sky(skyline=not self.found["layout"]) * np.float32(3.2 * gain) * np.float32(lights.SKY)),
                             "to_world": T().rotate([1, 0, 0], 90)}}
         if group == "ceiling":
-            return {f"down{i}": panel(row, 150, lights.NEUTRAL) for i, row in enumerate(self.found["ceiling_lights"])}
+            result, tint = {}, tone or TINTS[0]
+            for i, row in enumerate(self.found["ceiling_lights"]):
+                # A real downlight has a reflector: part of its light is a beam, which draws the arcs on nearby walls.
+                x, y, z = row["at"]
+                power = 150 * np.pi * row["size"][0] * row["size"][1] * BEAM / (2 * np.pi * (1 - np.cos(np.radians(29))))
+                result[f"down{i}"] = panel(row, 150 * (1 - BEAM), tint)
+                result[f"beam{i}"] = {"type": "spot", "to_world": T().look_at(origin=[x, y, z - .002], target=[x, y, z - 1], up=[0, 1, 0]),
+                                      "intensity": rgb(np.multiply(tint, power * gain)), "cutoff_angle": 40., "beam_width": 18.}
+            return result
         if group == "cabinet":
-            return {f"strip{i}": panel(row, 55, lights.WARM) for i, row in enumerate(self.found["cabinet_lights"])}
+            return {f"strip{i}": panel(row, 55, tone or TINTS[1]) for i, row in enumerate(self.found["cabinet_lights"])}
         return {f"file{i}": {"type": "spot", "to_world": T().look_at(
                     origin=row["position"], target=(np.asarray(row["position"]) - row["axes"][2]).tolist(), up=row["axes"][1]),
                     "intensity": rgb(np.multiply(lights.WARM, 6 * gain)), "cutoff_angle": 38., "beam_width": 22.}
                 for i, row in enumerate(self.scene.info["lights"])}
 
+    def aim(self, objects, pages):
+        """Turn the sun to where it reaches most of what the scenes show. None when it cannot get in."""
+        self.sun = None
+        if self.recipe["sun"] == "none" or self.found["layout"] or "daylight" not in self.groups():
+            return
+        from .tour.space import cast
+        scene, (a, b) = self.clear(objects), (np.asarray(v) for v in self.found["box"])
+        rng, few, spots = np.random.default_rng(4), 160 if on_gpu() else 24, []
+        for page in [p for p in pages if not p.get("blocked") and not p.get("parallel")][:12]:
+            eye, way = np.asarray(page["eye"], float), np.subtract(page["target"], page["eye"])
+            way = way / np.linalg.norm(way)
+            right = np.cross(way, page["up"])
+            right /= np.linalg.norm(right)
+            half, xy = np.tan(np.radians(min(page["fov"], 120.)) / 2), rng.uniform(-1, 1, (few, 2))
+            rays = way + half * (xy[:, :1] * right * 16 / 9 + xy[:, 1:] * np.cross(right, way))
+            rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+            far = cast(scene, np.tile(eye + .3 * way, (few, 1)), rays)[0]
+            hit = np.isfinite(far)
+            spots.append((eye + .3 * way + rays * (far[:, None] - .01))[hit])
+        if not spots or not len(spots := np.concatenate(spots)):
+            return
+        inside = np.all((spots[:, :2] > a) & (spots[:, :2] < b), axis=1)
+        inside[inside] = np.isfinite(cast(scene, spots[inside], np.tile([0, 0, 1.], (inside.sum(), 1)))[0])       # not on the terrace
+        spots = spots[inside]
+        if len(spots) < 20:
+            return
+        ways = np.array([[np.cos(turn) * np.cos(up), np.sin(turn) * np.cos(up), np.sin(up)] for up in np.radians(SUNS[self.recipe["sun"]][0])
+                         for turn in np.radians(np.arange(0, 360, 12) + 7)])
+        reach = np.stack([~np.isfinite(cast(scene, spots, np.tile(way, (len(spots), 1)))[0]) for way in ways])
+        share = reach[:, reach.mean(axis=0) < .3].sum(axis=1) / len(spots)               # what the sun meets from nearly everywhere is outdoors
+        best = int(np.argmax(np.minimum(share, .16)))    # a sixth of the picture in the sun is plenty
+        self.sun = ways[best] if share[best] > .004 else None
+
+    def decorate(self, objects):
+        """A few vases, bowls and books on free counters and tables. Only on request, and always named as decoration."""
+        if not self.recipe["decor"]:
+            return objects
+        from ..meshes import build
+        from ..models import CATALOG
+        from .tour.space import cast
+        rows = []
+        for data, front, _ in self.shapes.values():
+            if front >= 0 and self._glass(front):
+                continue
+            p = data[0][data[3]]
+            cross = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+            size, z = np.linalg.norm(cross, axis=1) / 2, p[:, :, 2] - self.found["base"]
+            good = (abs(cross[:, 2]) > 1.98 * size) & (size > .02) & (z.min(axis=1) > .68) & (z.max(axis=1) < 1.15)
+            rows += [(a, *t) for a, t in zip(size[good], p[good])]
+        if not rows:
+            return objects
+        rng, scene = np.random.default_rng(6), self.clear(objects)
+        area, tri = np.array([r[0] for r in rows]), np.array([r[1:] for r in rows])
+        pick, (u, v) = rng.choice(len(area), 600, p=area / area.sum()), rng.random((2, 600))
+        u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)
+        spots = tri[pick, 0] + u[:, None] * (tri[pick, 1] - tri[pick, 0]) + v[:, None] * (tri[pick, 2] - tri[pick, 0])
+        # Room for the thing itself: the board goes on for 14 cm all around, and nothing stands or hangs there.
+        ring = np.array([[0, 0], *(.14 * np.array([np.cos(a), np.sin(a)]) for a in np.arange(0, 2 * np.pi, np.pi / 4))])
+        above = np.repeat(spots, len(ring), axis=0) + np.tile(np.column_stack([ring, np.full(len(ring), .42)]), (len(spots), 1))
+        down = cast(scene, above, np.tile([0, 0, -1.], (len(above), 1)))[0].reshape(len(spots), -1)
+        spots, used = spots[np.all(abs(down - .42) < .004, axis=1)], []
+        for at in spots:
+            if len(used) < 7 and all(np.linalg.norm(at - o) > 1.3 for o in used):
+                used.append(at)
+        for n, at in enumerate(used):
+            turn = rng.uniform(0, 2 * np.pi)
+            axes = np.array([[np.cos(turn), np.sin(turn), 0], [-np.sin(turn), np.cos(turn), 0], [0, 0, 1]])
+            for k, (finish, pos, normal) in enumerate(build(CATALOG[("std.vase", "std.books", "std.bowl")[n % 3]])):
+                self.extra[f"decor{n}x{k}"] = (pos / 1000 @ axes + at, normal @ axes, pos[:, :2] / 300, np.arange(len(pos)).reshape(-1, 3)), finish
+        return self.objects() if self.extra else objects
+
+    def compose(self, page, how):
+        """A photographer's version of a saved scene."""
+        if how == "saved" or page.get("parallel"):
+            return page
+        eye, target = np.asarray(page["eye"], float), np.asarray(page["target"], float)
+        way = (target - eye) / np.linalg.norm(target - eye)
+        if how == "detail":                              # a longer lens from the same place
+            return {**page, "fov": page["fov"] * .42}
+        flat = np.hypot(*way[:2])
+        if flat < .35:                                   # a view from above has no upright lines to keep
+            return page
+        if how == "eye":
+            eye = np.array([*eye[:2], min(self.found["base"] + 1.5, self.found["ceiling"] - .3)])
+            return {**page, "eye": eye.tolist(), "target": (eye + [way[0], way[1], 0]).tolist(), "up": [0, 0, 1]}
+        # Hold the camera level and move the lens instead, so walls and cabinets stand upright.
+        shift = float(np.clip(way[2] / flat / (2 * np.tan(np.radians(page["fov"]) / 2)), -.6, .6))
+        return {**page, "target": (eye + [way[0], way[1], 0]).tolist(), "up": [0, 0, 1], "shift": shift}
+
     def lit(self, groups=None, objects=None, page=None):
         """A renderable scene with the chosen light groups, at their balanced strength."""
         spec = dict(self.objects() if objects is None else objects)
         for group in self.groups() if groups is None else groups:
-            spec.update(self.emitters(group, self.gains[group]))
+            spec.update({k: v for k, v in self.emitters(group, self.gains[group]).items() if k != "sun"})
         return mi.load_dict({"type": "scene", **spec})
+
+    def sunlit(self, objects):
+        """The sun alone, without panes, or None. The renderer cannot send a sharp ray of sun through glass, so this
+        light is worked out apart and added."""
+        if self.sun is None or "daylight" not in self.groups():
+            return None
+        return mi.load_dict({"type": "scene", **self.opaque(objects), "sun": self.emitters("daylight", self.gains["daylight"])["sun"]})
 
     def balance(self, pages, objects):
         """Measure each group alone in a few small pictures, then set strengths so none drowns the others."""
@@ -335,7 +525,8 @@ class SkpStage:
         total = sum(SHARES[g] for g in levels)
         for group, level in levels.items():
             # A lamp that only touches one corner has almost no middle brightness. Do not turn it into a floodlight.
-            self.gains[group] = float(np.clip(SHARES[group] / total / max(level, 1e-6), .02, {"daylight": 6, "file": 4}.get(group, 40)))
+            self.gains[group] = float(np.clip(SHARES[group] / total / max(level, 1e-6), .02, {"daylight": 18, "file": 4}.get(group, 40)))
+        self.level = self.gains.get("daylight", 1.)
         return self.gains
 
     # ------------------------------------------------------------------ cameras

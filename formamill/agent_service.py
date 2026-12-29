@@ -672,7 +672,9 @@ class Service:
                     "instances": [self._instance(p, iid) for iid in p["instances"]],
                     **{k: p[k] for k in ("look", "decor") if k in p},
                     **({"models": {k: {"kind": m["kind"], "label": m["label"], "size_um": models.size(m)}
-                                   for k, m in p["models"].items()}} if "models" in p else {})}
+                                   for k, m in p["models"].items()}} if "models" in p else {}),
+                    **({"materials": {k: {"label": m["label"], "base": m["recipe"]["base"]} for k, m in p["materials"].items()}}
+                       if "materials" in p else {})}
         if name == "selection":
             return self.host.selection(state.native)
         if name == "resolve":

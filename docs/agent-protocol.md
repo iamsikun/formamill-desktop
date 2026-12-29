@@ -43,6 +43,12 @@ Pass the four fields from `summary` and an optional `settings` object to `render
 
 A project can also hold a room, lights, saved cameras, a customer tour and house rules. `SetRoom`, `SetLight`, `SetCamera`, `SetPlace`, `SetTour`, `RemoveStaging` and `SetRule` are ordinary commands: they go through `preview`, approval and Undo. A design that breaks a house rule is reported with the other issues. `SetPlace` turns a saved camera into a stop of the tour with a name and one sentence. `SetTour` sets the title, the order and the finishes a customer may change.
 
+### Materials
+
+`SetFinish` takes a listed finish or the ID of a material. `command_schema` for a visual command lists the built-in materials and those of the project. When none fits, `DefineMaterial` makes one from a short recipe: a base pattern, two colours, and numbers for size, gloss, relief, contrast, detail and direction. It goes through `preview`, approval and Undo, and never changes a board. Use `look` with both commands to see it on the design first. `RemoveMaterial` takes away one that is not in use.
+
+A recipe holds no file, link or product. Every material made this way is marked as a visual idea. Only the operator can add a supplier's picture or say which product can be ordered.
+
 The optional `aisle` view uses a level wide-angle camera between two facing runs of tall cabinets. It requires a clear passage and cannot be combined with a single-cabinet or part focus. The application's design-view orientation is a local-only setting.
 
 The desktop assistant can return `status: "render"` with zero design commands and an optional recipe. Styling never commits an edit. The operator can adjust the proposed settings locally before starting the worker. The desktop AI page can composite an imported empty room offline. Optional online generation requires a separate, explicit operator action in the desktop dialog. The displayed text and image options go to the OpenAI Images API with its own API credentials. MCP clients cannot start this billed request, supply a credential or specify a URL. The request carries no product images or project files.

@@ -85,7 +85,7 @@ def tour(space, story, saved, output, *, offer=None, cache=None, key=None, quali
     if not land.reach.any():
         raise DesignError("There is no free floor to stand on. Save a scene at eye height, or add a room.")
     walk = light = None
-    stored = cache / f"tour-{digest([key, quality, 1])[:20]}.npz" if cache is not None and key is not None else None
+    stored = cache / f"tour-{digest([key, quality, 2])[:20]}.npz" if cache is not None and key is not None else None
     if on_gpu():
         from .charts import lay
         from .light import bake, outside, probes
@@ -107,13 +107,13 @@ def tour(space, story, saved, output, *, offer=None, cache=None, key=None, quali
     else:
         times = [{"id": "day", "levels": DAY}] + ([{"id": "evening", "levels": [.035, 1.4, 2.]}] if {"ceiling", "cabinet"} & set(space.source.channels()) else [])
     picked = places.choose(space, land, story, saved)
-    stop, pictures = places.photographs(space, picked, times, quality, exposure, say)
+    stop, hold, pictures = places.photographs(space, picked, times, quality, exposure, say)
     say("progress packing")
     counts = {}
     if on_gpu():
         head, shapes, images, counts = pack.geometry(space, land, seen[2], charts, light, spots, reflections, outside(space))
         apart = bool(story["apart"] and space.whole.any())
-        head.update(stop=stop, offer=offer, apart=apart, moves=[[round(float(v), 4) for v in row] for row in pack.moves(space)] if apart else [],
+        head.update(window=round(hold, 4), measure=bool(story["measure"]), decor=any(p["id"] == "decoration" for p in space.parts), stop=stop, offer=offer, apart=apart, moves=[[round(float(v), 4) for v in row] for row in pack.moves(space)] if apart else [],
                     parts=[[p["name"], p["size"]] for p in space.parts] if story["names"] else [])
         walk = head, shapes, images
     page = pack.write(output, story, picked, pictures, times, walk, folder=folder)
