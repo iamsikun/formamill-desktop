@@ -1,12 +1,12 @@
 # FormaMill portable previews
 
-[中文使用说明](../README.md) · [English setup](../README.en.md) · [Preview 6 release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6)
+[中文使用说明](../README.md) · [English setup](../README.en.md) · [Preview 7 release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview7)
 
-Both downloads are Preview 6, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview6). Preview 6 adds tours a customer can walk through and photos of SketchUp files. The Mac app now needs macOS 14.
+Both downloads are Preview 7, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview7). Preview 7 adds realistic materials and light, corner and mixed cabinets, drilling and nesting. It has no built-in AI: your own agent connects via MCP. The Mac app needs macOS 14.
 Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
 Use the **SHA256SUMS.txt attached to each release** to check its file.
 
-Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 December 2026, which gave its commits new IDs. Preview 6 was built afterwards and names its own tag's commit. Preview 5 names the earlier ID; the files are the same:
+Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 December 2026, which gave its commits new IDs. Previews 6 and 7 were built afterwards and each names its own tag's commit. Preview 5 names the earlier ID; the files are the same:
 
 | Package | Commit named in the package | Same files in this repository |
 | --- | --- | --- |
@@ -16,13 +16,13 @@ Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 
 
 | Package | Download | Unpacked | Test coverage |
 | --- | ---: | ---: | --- |
-| Windows x64, Preview 6 | 279 MB | 626 MB in 4,504 files, or 277 MB once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
-| Apple silicon Mac, Preview 6 | 226 MB | 692 MB in 4,699 files | Tested on an Apple silicon Mac mini. The launcher declares macOS 14 as its minimum. Older macOS versions have not been tested. |
+| Windows x64, Preview 7 | 275 MB | 622 MB in 4,453 files, less once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
+| Apple silicon Mac, Preview 7 | 221 MB | 693 MB in 4,710 files | Tested on an Apple silicon Mac mini. The launcher declares macOS 14 as its minimum. Older macOS versions have not been tested. |
 
 - Both systems use NumPy 2.3.5, on Windows to retain the older [CPU baseline](https://numpy.org/doc/stable/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features). See the [Qt 6.8 platform matrix](https://doc.qt.io/qt-6.8/supported-platforms.html) for the Windows version target. Other dependencies, graphics drivers and older CPUs can still affect compatibility.
 - Space on disk varies with the drive's allocation unit size. Budget 2 GB free for the Windows download and extraction, plus room for projects. Avoid reformatting drives that contain files.
 - `Launch-Low-Space.cmd` uses a sibling `FormaMill-Data` folder for worker temporary files and saved output. It limits concurrent outputs to one, requests one thread from OpenBLAS and OpenMP and suppresses shortcuts. The normal launcher uses the Windows profile for outputs. Use the same launcher to see previously generated files.
-- Keep projects outside the program directory. Windows still uses local profile storage for settings, history and credentials. Treat a removable drive with design files and exports as private.
+- Keep projects outside the program directory. Windows still uses local profile storage for settings and proposal receipts. Treat a removable drive with design files and exports as private.
 - The Mac wrapper is ad-hoc signed and unnotarized. The bundled FreeCAD app retains its upstream signature. The scalar renderer reads raw RGB and sample weights to avoid a JIT conversion in the signed Python process.
 
 ## One foundation for Windows and macOS
@@ -71,10 +71,18 @@ Every native engine file keeps the FreeCAD project's own signature, and the rele
 - On both systems, CAD tools mode no longer offers FEM, CAM, BIM, OpenSCAD, Robot, Reverse Engineering, the Addon Manager or the web browser. The shaft-calculation wizard in Part Design needs the plotting library and is also gone. Macros that import matplotlib, SciPy, pandas or VTK need the full build: add `--full-engine` to the packaging command.
 - Every kept `.dll`, `.pyd` and `.exe` is byte-for-byte upstream. `metadata/slim-package.json` lists them with SHA-256 digests, and the release check compares each one and confirms that every DLL they load is in the package or part of Windows.
 - Python modules ship compiled, in a form that does not depend on file times. Preview 2 carried bytecode that any ZIP extraction invalidates, so each start compiled the engine's Python code again.
-- Preview 6 is a little smaller again: see [Space and compatibility](#space-and-compatibility).
+- Previews 6 and 7 are a little smaller again: see [Space and compatibility](#space-and-compatibility).
 - `Launch-Low-Space.cmd` asks Windows to compress the app folder once with `compact /exe:lzx`. On drives that are not NTFS nothing changes. Undo it with `compact /u /s /exe:lzx` inside the folder.
 
 Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a space and Chinese characters: the packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passes through `Launch-FormaMill.cmd` and through `Launch-Low-Space.cmd`, before and after the folder is compressed. The app ran without a visible desktop. Windows 10 and older graphics hardware are untested.
+
+## Verification of Preview 7
+
+- 1,022 tests passed on the Mac mini and 6 were skipped. On one Windows 11 PC 1,017 passed and 7 were skipped.
+- Both packages were built from the official FreeCAD 1.1.4 downloads and passed the release check against the same clean source commit.
+- The packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passed on the Mac mini and on the Windows 11 PC, from a folder whose name has a space and Chinese characters.
+- In both packaged apps the material picker, a person's own material, photos of a SketchUp file and a tour were tried.
+- No agent was asked to make a material in a live conversation. The commands have tests. Real phones, older macOS versions, other Macs, Windows 10, older PCs and NVIDIA cards with less than 24 GB are untested.
 
 ## Verification of Preview 6
 
