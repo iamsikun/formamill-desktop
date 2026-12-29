@@ -4,9 +4,11 @@ undoable transaction when applied); nothing here writes the project.
 """
 from __future__ import annotations
 
-from ..domain import definition as default_definition
+from .. import starter
+from ..domain import RAIL, bays, definition as default_definition, zones
 from ..nesting import REFERENCE
 from .catalog import FAMILY, GRAIN, MATERIAL, OPERATION, board_name, name
+from . import production
 from .strings import add, text
 from .units import to_unit_value
 
@@ -16,7 +18,6 @@ add({
     "ins.brief.sum": ("{n} of {total} filled", "已填写 {n}/{total}", "已填寫 {n}/{total}"),
     "ins.brief.empty": ("No brief yet.", "尚无客户需求。", "尚無客戶需求。"),
     "ins.brief.edit": ("Edit brief", "编辑客户需求", "編輯客戶需求"),
-    "ins.brief.draft": ("Draft brief from notes or photos…", "从笔记或照片起草…", "從筆記或照片起草…"),
     "prov.brief": ("from brief", "来自需求", "來自需求"),
     "prov.confirm": ("to confirm on site", "待现场确认", "待現場確認"),
     "ins.units": ("Units", "单位", "單位"),
@@ -39,7 +40,26 @@ add({
     "front.open": ("Open", "开放", "開放"),
     "front.doors": ("Doors", "门", "門"),
     "front.drawers": ("Drawers", "抽屉", "抽屜"),
+    "front.mixed": ("Both", "门加抽屉", "門加抽屜"),
     "ins.count": ("Count", "数量", "數量"),
+    "ins.doors": ("Doors", "门", "門"), "ins.drawers": ("Drawers", "抽屉", "抽屜"),
+    "ins.zone": ("Drawer bank height", "抽屉区高度", "抽屜區高度"),
+    "zone.top": ("Drawers on top", "抽屉在上", "抽屜在上"), "zone.bottom": ("Drawers below", "抽屉在下", "抽屜在下"),
+    "ins.room": ("Room size", "房间尺寸", "房間尺寸"),
+    "ins.room.add": ("Set the room size", "设置房间尺寸", "設定房間尺寸"),
+    "ins.room.remove": ("Remove the room", "移除房间尺寸", "移除房間尺寸"),
+    "ins.room.hint": ("Check warns when the cabinets do not fit the wall or cover a door or window.",
+                      "柜体超出墙面或遮挡门窗时，检查会提示。", "櫃體超出牆面或遮擋門窗時，檢查會提示。"),
+    "ins.room.openings": ("{n} doors and windows", "{n} 个门窗", "{n} 個門窗"),
+    "ins.corner": ("Corner", "转角", "轉角"),
+    "corner.none": ("Straight", "直柜", "直櫃"), "corner.L": ("L-shaped", "L 形", "L 形"), "corner.blind": ("Blind", "盲角", "盲角"),
+    "ins.corner.L": ("Leg depth", "单边进深", "單邊進深"), "ins.corner.blind": ("Hidden width", "盲区宽度", "盲區寬度"),
+    "ins.divider.add": ("Add divider", "添加中立板", "新增中立板"), "ins.rail.add": ("Add hanging rail", "添加挂衣杆", "新增掛衣桿"),
+    "ins.bay": ("Bay {n}", "第 {n} 格", "第 {n} 格"), "ins.bay.all": ("Full width", "整宽", "整寬"),
+    "hw.hinges": ("Hinges", "铰链", "鉸鏈"), "hw.slide-pairs": ("Drawer slides", "抽屉滑轨", "抽屜滑軌"),
+    "ins.hw.none": ("Not chosen", "未选择", "未選擇"),
+    "ins.hw.hint": ("Reference data. Check the maker's sheet before drilling.",
+                    "参考数据，打孔前请核对厂家资料。", "參考資料，打孔前請核對廠家資料。"),
     "ins.glass": ("Glass panel", "玻璃门", "玻璃門"),
     "ins.internal": ("Internal drawers", "内抽屉", "內抽屜"),
     "ins.interior": ("Interior", "内部", "內部"),
@@ -143,7 +163,7 @@ BRIEF_LABELS = {
 }
 add({f"brief.{k}": v for k, v in BRIEF_LABELS.items()})
 CONSTRUCTION = ("thickness", "back", "toe", "gap")
-MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_DARK_18", "REF_BLUE_18")
+MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_DARK_18", "REF_BLUE_18", *starter.MATERIALS)
 
 
 def _shape(p, iid):
@@ -208,7 +228,7 @@ def cabinet_view(p, compiled, iid, lang="en"):
     item = p["instances"][iid]
     shape = _shape(p, iid)
     links = linked_with(p, iid)
-    front = "drawers" if shape["drawers"] else "doors" if shape["doors"] else "open"
+    front = "mixed" if shape.get("drawer_zone") else "drawers" if shape["drawers"] else "doors" if shape["doors"] else "open"
     scope = p.get("manufacturing_scope")
     rows = []
     for key, counts in completeness(compiled, iid).items():
@@ -226,7 +246,19 @@ def cabinet_view(p, compiled, iid, lang="en"):
         "issues": len(issues_for(compiled, iid)),
         "size": {k: shape[k] for k in ("width", "depth", "height")},
         "construction": {k: shape[k] for k in CONSTRUCTION}, "markers": markers(shape),
-        "front": front, "count": shape["doors"] or shape["drawers"], "glass": bool(shape.get("glass")),
+        "front": front, "count": shape["doors"] or shape["drawers"],
+        "fronts": ["open", "doors"] if shape.get("corner") else ["open", "doors", "drawers", "mixed"],
+        "drawers": shape["drawers"], "drawer_zone": shape.get("drawer_zone"), "corner": shape.get("corner"),
+        "dividers": sorted(shape.get("dividers", {}).items(), key=lambda kv: kv[1]),
+        "rails": sorted((k, r["z"], r.get("bay", 0)) for k, r in shape.get("rails", {}).items()),
+        "shelf_bays": shape.get("shelf_bays", {}),
+        "bays": [(n, text("ins.bay", lang, n=n) if n else text("ins.bay.all", lang)) for n in range(len(bays(shape)) + 1)]
+                if shape["family"] not in ("panel", "worktop") else [],
+        "hardware": [(kind, shape.get("hardware_models", {}).get(kind, {}).get("sku", "none"),
+                      [("none", text("ins.hw.none", lang)), *((row["sku"], row["name"]) for row in starter.choices(kind))])
+                     for kind, used in (("hinges", shape["doors"]), ("slide-pairs", shape["drawers"] or shape.get("internal_drawers")))
+                     if used],
+        "glass": bool(shape.get("glass")),
         "internal_drawers": shape.get("internal_drawers", 0),
         "shelves": sorted(shape["shelves"].items(), key=lambda kv: kv[1]),
         "material": shape["material"], "front_material": shape["front_material"], "grain": shape["grain"],
@@ -261,6 +293,8 @@ def board_view(p, compiled, part_id, lang="en"):
         "operations": [{"type": name(OPERATION, ops[i]["type"], lang), "size": ops[i].get("size", []),
                         "depth": ops[i].get("depth"), "source": _op_source(ops[i])}
                        for i in row["operation_ids"] if i in ops],
+        "hole_groups": production.hole_groups([ops[i] for i in row["operation_ids"] if i in ops], lang),
+        "hole_marks": production.hole_marks([ops[i] for i in row["operation_ids"] if i in ops]),
         "material": name(MATERIAL, row["material"], lang), "linked": linked_with(p, row["module_id"]),
     }
 
@@ -326,11 +360,84 @@ def add_shelf_command(p, iid, scope=None):
             "unit": "mm", **scope_args(p, iid, scope)}
 
 
+def _free_key(rows, prefix):
+    return next(f"{prefix}{n}" for n in range(1, 100) if f"{prefix}{n}" not in rows)
+
+
+def shelf_bay_command(p, iid, shelf, bay, scope=None):
+    return {**shelf_command(p, iid, shelf, _shape(p, iid)["shelves"][shelf], scope), "bay": bay}
+
+
+def divider_command(p, iid, divider, value_um, scope=None):
+    return {"action": "SetDivider", "target": iid, "divider": divider, "value": to_unit_value(value_um), "unit": "mm",
+            **scope_args(p, iid, scope)}
+
+
+def add_divider_command(p, iid, scope=None):
+    """A divider in the middle of the widest opening."""
+    shape = _shape(p, iid)
+    left, right = max(bays(shape), key=lambda bay: bay[1] - bay[0])
+    middle = (left + right - shape["thickness"]) // 2
+    return divider_command(p, iid, _free_key(shape.get("dividers", {}), "d"), middle // 1000 * 1000, scope)
+
+
+def rail_command(p, iid, rail, value_um, bay=0, scope=None):
+    return {"action": "SetRail", "target": iid, "rail": rail, "value": to_unit_value(value_um), "unit": "mm", "bay": bay,
+            **scope_args(p, iid, scope)}
+
+
+def add_rail_command(p, iid, scope=None):
+    """A rail 60 mm under the top, in the first opening without one."""
+    shape = _shape(p, iid)
+    rails, count = shape.get("rails", {}), len(bays(shape))
+    taken = {r.get("bay", 0) for r in rails.values()}
+    bay = next((n for n in range(1, count + 1) if n not in taken), 1) if count > 1 else 0
+    height = zones(shape)[0][1] - shape["thickness"] - RAIL[1] - 60_000
+    return rail_command(p, iid, _free_key(rails, "r"), height, bay, scope)
+
+
+def remove_interior_command(p, iid, kind, key, scope=None):
+    return {"action": f"Remove{kind.title()}", "target": iid, kind: key, **scope_args(p, iid, scope)}
+
+
+def mixed_command(p, iid, scope=None, **changes):
+    """Doors with a drawer bank. ``changes``: count, drawers, height (um), at."""
+    shape = _shape(p, iid)
+    zone = shape.get("drawer_zone") or {}
+    command = {"action": "SetFront", "target": iid, "front": "mixed", "count": changes.get("count", shape["doors"] or 1),
+               "drawers": changes.get("drawers", shape["drawers"] if zone else 1), **scope_args(p, iid, scope)}
+    if (height := changes.get("height", zone.get("height"))) is not None:
+        command.update(drawer_height=to_unit_value(height), unit="mm")
+    if at := changes.get("at", zone.get("at")):
+        command["drawers_at"] = at
+    return command
+
+
+def room_command(**lengths_um):
+    """The measured room the cabinets are checked against. Without lengths, the default room; ``remove`` drops it."""
+    if lengths_um.pop("remove", False):
+        return {"action": "SetRoom", "remove": True}
+    return {"action": "SetRoom", **{k: to_unit_value(v) for k, v in lengths_um.items()}, **({"unit": "mm"} if lengths_um else {})}
+
+
+def corner_command(p, iid, kind, size_um=None, scope=None):
+    return {"action": "SetCorner", "target": iid, "type": kind,
+            **({"size": to_unit_value(size_um), "unit": "mm"} if size_um else {}), **scope_args(p, iid, scope)}
+
+
+def hardware_command(p, iid, kind, sku, scope=None):
+    return {"action": "SetHardware", "target": iid, "kind": kind, "model": sku, **scope_args(p, iid, scope)}
+
+
 def remove_shelf_command(p, iid, shelf, scope=None):
     return {"action": "RemoveShelf", "target": iid, "shelf": shelf, **scope_args(p, iid, scope)}
 
 
 def front_command(p, iid, front, count, scope=None):
+    if front == "mixed":
+        return mixed_command(p, iid, scope, count=max(1, min(count, 2)))
+    if _shape(p, iid).get("corner", {}).get("type") == "L":
+        count = 2
     count = 0 if front == "open" else max(1, count)
     return {"action": "SetFront", "target": iid, "front": front, "count": count, **scope_args(p, iid, scope)}
 

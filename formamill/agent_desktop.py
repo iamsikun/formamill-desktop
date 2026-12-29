@@ -16,7 +16,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtWidgets as Qt
 
-from .agent_service import Journal, Service, ToolError, failure
+from .agent_service import READ_LIMIT, Journal, Service, ToolError, failure
 from .domain import digest, encode
 from .render.checks import passes
 from .freecad_host import ROOT as PROJECT_ROOT, apply_project, new_document, read_project, render_input, verify_geometry
@@ -418,12 +418,12 @@ class Outputs:
                 raise ToolError("INVALID_OFFSET", "The requested offset exceeds the artifact size.")
             with path.open("rb") as stream:
                 stream.seek(offset)
-                content = stream.read(65536)
+                content = stream.read(args.get("length", READ_LIMIT))
             result = {"artifact": args["artifact"], "revision": task["revision"], "offset": offset, "size": size,
                       "next_offset": offset + len(content) if offset + len(content) < size else None,
                       "base64": b64encode(content).decode("ascii"), "mime_type": media, "sha256": sha,
                       "stale": self.public(task)["stale"]}
-            if media.startswith("image/") and size <= 65536:
+            if media.startswith("image/") and len(content) == size:
                 result["image"] = {"mime_type": media, "data": result["base64"]}
             return result
         task = self.tasks.get(args["operation"])

@@ -415,6 +415,8 @@ def fitting_rows(iid, d, parts, point, vector):
 
     if "handle" in fittings:
         for role, row in rows.items():
+            if d.get("corner", {}).get("type") == "L" and role == "door-1":
+                continue                 # a folding pair opens by the handle on its free door
             drawer = d["drawers"] and re.fullmatch(r"drawer-\d+-front", role)
             hand = row["hand"]
             # Roles keep the definition's left and right; a mirrored row swaps its hand. A glazed door carries the

@@ -120,16 +120,6 @@ def composite():
     dialog = panel.findChild(Qt.QDialog, "FMRenderComposite")
     assert dialog and dialog.isVisible()
     assert dialog.grab().save(str(root / "background.png"))
-    dialog.new_room.click()
-    later(prompt)
-
-
-def prompt():
-    dialog = panel.findChild(Qt.QDialog, "FMRenderComposite")
-    request = dialog.findChild(Qt.QDialog, "FMGenerateRoom")
-    assert request and request.isVisible() and not request.timer.isActive()
-    assert request.grab().save(str(root / "online.png"))
-    request.cancel.click()
     dialog.close()
     assert verify_geometry(doc)["revision"] == digest(island())
     panel.close()

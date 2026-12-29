@@ -1,12 +1,12 @@
 # Connect an external assistant to FormaMill
 
-Open your project in FormaMill. In Design Assistant, choose **Connect assistant**, select a destination for its install files, and choose the scope. Create a separate pairing for each client. The generated client configuration points to a private descriptor in your user profile. Keep that descriptor on this computer. Closing the paired project, disconnecting, or restarting the bridge ends the pairing. Use the newly generated settings when pairing again.
+Open your project in FormaMill. Choose **Settings → AI clients… → Connect an AI client…**, select a destination for its install files, and choose the scope. Create a separate pairing for each client. The generated client configuration points to a private descriptor in your user profile. Keep that descriptor on this computer. Closing the paired project, disconnecting, or restarting the bridge ends the pairing. Use the newly generated settings when pairing again.
 
 The client can see only projects paired with its session. A write may return an approval requirement. Inspect the proposal in FormaMill, approve it there, and ask the client to submit the same proposal. After an uncertain result, use `operation_status` before retrying. Reuse the same idempotency key when checking or retrying that request.
 
 ## Generate local install files
 
-Use the client export in the Design Assistant or run the following from a development checkout. Choose a new output directory. It contains separate configuration and install files for each client.
+Use that client export or run the following from a development checkout. Choose a new output directory. It contains separate configuration and install files for each client.
 
 ```sh
 python -m formamill.agent_connectors \
@@ -38,9 +38,9 @@ Select a cabinet in FormaMill, then send the following to your connected assista
 
 > 在 FormaMill 里，把我选中的这个柜子加宽 5 厘米。只改这一个柜子。请先告诉我原宽度和改后的宽度，展示预览，等我在 FormaMill 确认。
 
-Check the width, linked instances and issues in the Design Assistant. Approve the proposal there. Ask the assistant to apply that proposal and read back the live project. To restore the previous design, ask it to undo the same edit and confirm in FormaMill. If someone edited the project in between, review what native Undo would change before approving it.
+Check the width, linked instances and issues in FormaMill. Approve the proposal there. Ask the assistant to apply that proposal and read back the live project. To restore the previous design, ask it to undo the same edit and confirm in FormaMill. If someone edited the project in between, review what native Undo would change before approving it.
 
-Clients that support MCP Apps can display an interactive preview card with board outlines, field changes and issue differences. Its Apply and Undo buttons use the same MCP tools as chat and still require approval in the Design Assistant. Tool results provide structured and readable output in clients without cards. For a finished export, use `read_artifact` with the ID returned by its operation. Clients supporting MCP resources can also read `formamill://artifact/{artifact}/{offset}`. [MCP Apps support](https://developers.openai.com/plugins/build/chatgpt-ui)
+Clients that support MCP Apps can display an interactive preview card with board outlines, field changes and issue differences. Its Apply and Undo buttons use the same MCP tools as chat and still require approval in FormaMill. Tool results provide structured and readable output in clients without cards. For a finished export, use `read_artifact` with the ID returned by its operation. Clients supporting MCP resources can also read `formamill://artifact/{artifact}/{offset}`. [MCP Apps support](https://developers.openai.com/plugins/build/chatgpt-ui)
 
 ## Loopback Streamable HTTP
 
@@ -66,4 +66,4 @@ On November 11, 2026, Codex CLI 0.153.4 with `gpt-6-astra` used its ChatGPT logi
 
 For reproduction, launch the packaged FormaMill application with `tools/agent_gui.FCMacro`, a new `FORMAMILL_AGENT_EVIDENCE` directory and `FORMAMILL_AGENT_WAIT_FOR_CODEX=1`. The fixture writes `ready.json` and a private `pairing.json`. From the checkout, run `python -m tools.evaluate_codex_agent` with `--project SYN_BOX --instance box --width-um 600000`, the pairing path, `--command` pointing at the packaged MCP launcher, `--model gpt-6-astra`, and a new `--evidence` directory. Add `--named-target` to repeat the named cabinet case and `--freecad-app` for a nonstandard engine location. The script uses a temporary Codex configuration with only the listed fixture tools and leaves user MCP settings untouched. Once `result.json` reports `pass`, create `finish` in `FORMAMILL_AGENT_EVIDENCE` so the GUI macro performs the final geometry check and closes. If the chat stops after the Undo approval, `--resume-undo` uses the same applied receipt without repeating the edit.
 
-If a client shows no tools, check that it launched the installed worker and that your workspace allows custom MCP servers. If discovery succeeds and a tool reports `NOT_CONNECTED` or `NOT_PAIRED`, reopen the project and generate or renew its pairing. If the proposal is stale, read the project again and create a new preview. Check the client MCP status and the Design Assistant before changing any system configuration.
+If a client shows no tools, check that it launched the installed worker and that your workspace allows custom MCP servers. If discovery succeeds and a tool reports `NOT_CONNECTED` or `NOT_PAIRED`, reopen the project and generate or renew its pairing. If the proposal is stale, read the project again and create a new preview. Check the client MCP status and FormaMill before changing any system configuration.

@@ -12,7 +12,13 @@ The generator works on compiled boards in world space, as the old split-order so
 
   Each choice is named in the joint record.
 - **Hinges.** Cups go on the inside face of each door (or its hinge-side stile), with mounting-plate holes in the
-  adjacent side panel.
+  adjacent side panel. ``hinge_plate`` names the plate, because its two holes run in different directions:
+  - ``cross`` (cruciform, 37/32): one above the other, both at the setback, half the spacing above and below the
+    hinge centre;
+  - ``inline`` (linear, 21/32): one behind the other at the hinge centre, the first at the setback.
+
+  Source: hole patterns of the Salice plates in the Häfele catalogue, pages FC 9.39 (cross, 37 and 32) and 9.42
+  (inline, 21 then 32). Hettich's Sensys height-adjustment drawings show the same two screw directions.
 - **Slides.** Screw holes go in the side panels and in the drawer-box sides.
 - **Shelf pins.** Four pin holes go under every shelf.
 
@@ -46,6 +52,7 @@ REFERENCE = {
         "screw_clearance_diameter": 4_500, "screw_pilot_diameter": 3_000, "screw_pilot_depth": 25_000,
         "hinge_cup_diameter": 35_000, "hinge_cup_depth": 12_500, "hinge_cup_edge_distance": 22_500,
         "hinge_end_distance": 100_000,
+        "hinge_plate": "cross",            # mounting plate: cross | inline
         "hinge_plate_diameter": 5_000, "hinge_plate_depth": 12_000, "hinge_plate_setback": 37_000,
         "hinge_plate_spacing": 32_000,
         "slide_screw_diameter": 3_000, "slide_screw_depth": 10_000, "slide_box_screw_depth": 8_000,
@@ -55,6 +62,9 @@ REFERENCE = {
     },
 }
 CONNECTORS = {"cam_dowel", "dowel", "screw"}
+HINGE_PLATES = {"cross": 37_000, "inline": 21_000}     # plate -> the usual distance of its first hole from the front
+# Named choices an approved proposal may refer to. Each changes the connector only and keeps the shop's own sizes.
+PRESETS = {name: {"rules": "REF_CONNECT_1", "connector": name} for name in ("cam_dowel", "dowel", "screw")}
 MOVING = re.compile(r"^(door-\d+(-(left|right|top|bottom))?|drawer-\d+-front)$")
 
 
@@ -77,6 +87,9 @@ def effective(p):
         if key == "connector":
             if value not in CONNECTORS:
                 raise JoineryError("Connector must be cam_dowel, dowel or screw.")
+        elif key == "hinge_plate":
+            if value not in HINGE_PLATES:
+                raise JoineryError("Hinge plate must be cross or inline.")
         elif key == "slide_positions":
             if not isinstance(value, list) or not value or any(type(v) is not int or v <= 0 for v in value):
                 raise JoineryError("Slide positions are positive micrometre values.")
@@ -87,6 +100,16 @@ def effective(p):
         rules[key] = value
     rules["id"] = spec["rules"]
     return rules
+
+
+def with_values(spec, values, rules="REF_CONNECT_1"):
+    """The project's joinery entry with some rules changed. A value equal to the reference is not stored, so setting
+    a rule back gives the same revision as never having changed it."""
+    spec = deepcopy(spec) if spec else {"rules": rules}
+    reference = REFERENCE[spec["rules"]]
+    overrides = {**spec.pop("overrides", {}), **values}
+    overrides = {k: v for k, v in overrides.items() if k not in reference or v != reference[k]}
+    return {**spec, **({"overrides": overrides} if overrides else {})}
 
 
 # ---------------------------------------------------------------------------------------------- frames
@@ -252,6 +275,7 @@ def _distance(box, point):
 def _hinges(rows, rules, hinge_count, ops, issues):
     by_role = {r["role"]: r for r in rows}
     sides = [by_role[r] for r in ("side-L", "side-R") if r in by_role]
+    folding = "end-L" in by_role             # an L-shaped corner: door 2 hangs on door 1, not on a side panel
     index = 1
     while f"door-{index}" in by_role or f"door-{index}-left" in by_role:
         plain = by_role.get(f"door-{index}")
@@ -274,15 +298,24 @@ def _hinges(rows, rules, hinge_count, ops, issues):
             ops.add(target, "hinge-cup", face, "blind_hole", (cx, h), [rules["hinge_cup_diameter"]],
                     rules["hinge_cup_depth"])
         edge = _world_of(target, (0 if hinge_at_x_min else x, y // 2, 0))
+        if folding and index == 2:
+            # The hinge between the two doors has its own pattern in door 1, which no rule covers yet. Say so.
+            issues.append({"code": "HARDWARE_DRILLING_UNDEFINED", "subject": f"{target['part_id'].rsplit('/', 1)[0]}/folding-hinges",
+                           "roles": ["door-1"]})
+            break
         side = min(sides, key=lambda s: _distance(_box(s), edge), default=None)
         if side is None or _distance(_box(side), edge) > 25_000:
             issues.append({"code": "HINGE_PLATE_TARGET_MISSING", "subject": target["part_id"]})
         else:
             for h in heights:
                 z = _world_of(target, (cx, h, 0))[2]
-                for offset in (0, rules["hinge_plate_spacing"]):
-                    _side_hole(ops, side, "hinge-plate", z, rules["hinge_plate_setback"] + offset,
-                               rules["hinge_plate_diameter"], rules["hinge_plate_depth"])
+                setback, spacing = rules["hinge_plate_setback"], rules["hinge_plate_spacing"]
+                half = spacing // 2
+                holes = ([(z - half, setback), (z + spacing - half, setback)] if rules["hinge_plate"] == "cross"
+                         else [(z, setback), (z, setback + spacing)])
+                for height, back in holes:
+                    _side_hole(ops, side, "hinge-plate", height, back, rules["hinge_plate_diameter"],
+                               rules["hinge_plate_depth"])
         index += 1
 
 
@@ -308,20 +341,31 @@ def _slides(rows, rules, ops):
 
 
 def _shelf_pins(rows, rules, ops):
-    by_role = {r["role"]: r for r in rows}
-    sides = [by_role[r] for r in ("side-L", "side-R") if r in by_role]
-    if len(sides) != 2:
+    uprights = [r for r in rows if r["role"] in ("side-L", "side-R", "end-L") or r["role"].startswith("divider-")]
+    if len(uprights) < 2:
         return
     for row in rows:
         if not row["role"].startswith("shelf-"):
             continue
         box = _box(row)
         z = box[2][0] - rules["shelf_pin_drop"]
-        for side in sides:
+        for side in uprights:
+            # The shelf rests on the two uprights it reaches; a divider in between carries the shelves on both sides.
+            across = _world_axis(side, 2)
+            a, b = _box(side)[across], box[across]
+            lo, hi = _box(side)[2]
+            if max(a[0] - b[1], b[0] - a[1]) > 30_000 or not lo < z < hi:
+                continue
+            divider = side["role"].startswith("divider-")
+            depth = min(rules["shelf_pin_depth"], side["finished"][2] // 2 - 1_000) if divider else rules["shelf_pin_depth"]
+            middle = [sum(v) // 2 for v in box]
+            face = "front" if _local(side, middle)[2] > 0 else "back"
             # Opposite plan corners of the shelf project onto the side's depth axis in any quarter turn.
             ys = sorted(_local(side, (box[0][j], box[1][j], box[2][0]))[1] for j in (0, 1))
+            ys = [max(ys[0], 0), min(ys[1], side["finished"][1])]
             for y in (ys[0] + rules["shelf_pin_setback"], ys[1] - rules["shelf_pin_setback"]):
-                _side_hole(ops, side, "shelf-pin", z, y, rules["shelf_pin_diameter"], rules["shelf_pin_depth"])
+                lx = (z - side["origin"][2]) * side["axes"][0][2]
+                ops.add(side, "shelf-pin", face, "blind_hole", (lx, y), [rules["shelf_pin_diameter"]], depth)
 
 
 def generate(rows, rules, source, hinge_count):

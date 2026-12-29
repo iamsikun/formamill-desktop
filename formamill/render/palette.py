@@ -40,7 +40,10 @@ RELIEF = {"oak": .00035, "walnut": .00035, "ash": .00035, "wenge": .00035, "beam
 FABRICS = {"linen": .010, "charcoal-fabric": .012}      # one repeat of the weave, in metres
 BY_SKU = {"REF_OAK_18": "oak", "REF_DARK_18": "graphite", "REF_WHITE_18": "ivory",
           "REF_BLUE_18": "blue", "REF_STONE_20": "marble", "REF_GLASS_6": "glass",
-          "REF_DRAWER_12": "oak", "REF_DRAWER_BOTTOM_6": "oak"}
+          "REF_DRAWER_12": "oak", "REF_DRAWER_BOTTOM_6": "oak", "REF_RAIL": "chrome",
+          # The nearest finish in the bundled set, not a scan of the decor.
+          "EGGER_W1000_ST9_18": "white", "EGGER_W1200_ST19_18": "white", "EGGER_U250_ST9_18": "blush",
+          "EGGER_F187_ST9_18": "concrete", "EGGER_H3303_ST10_18": "oak"}
 # The light opening of a built-in lamp, as a fraction of its height from the top.
 LAMPS = {"std.floor-lamp": .19, "std.table-lamp": .42, "std.pendant": .97}
 # Time of day: strength and tint of the key, the sky and fill, then the view outside, then whether lamps are lit.

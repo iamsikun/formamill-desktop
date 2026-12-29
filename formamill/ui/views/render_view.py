@@ -323,24 +323,18 @@ class Studio(Qt.QDialog, RenderSession):
         self.try_ai = Qt.QPushButton(tr("Try built-in room…", "试用内置 AI 背景…", "試用內建 AI 背景…"),
                                      objectName="FMRenderTryRoom")
         self.try_ai.setProperty("primary", True)
-        self.generate_ai = Qt.QPushButton(tr("Describe a new room…  ·  Online", "文字生成新背景…  ·  在线",
-                                             "文字產生新背景…  ·  線上"), objectName="FMGenerateBackground")
         self.export_ai = Qt.QPushButton(tr("Export images and prompt…", "导出原图、蒙版和提示词…", "匯出原圖、遮罩與提示詞…"))
         self.import_ai = Qt.QPushButton(tr("Preview my background…", "导入背景并合成…", "匯入背景並合成…"))
         self.try_ai.clicked.connect(lambda: self._when_ready(lambda: self._background(True)))
-        self.generate_ai.clicked.connect(lambda: self._when_ready(lambda: self._background(True, online=True)))
         self.export_ai.clicked.connect(lambda: self._when_ready(self._export_ai))
         self.import_ai.clicked.connect(lambda: self._when_ready(lambda: self._background(False)))
-        self.ai_tools = (self.try_ai, self.generate_ai, self.import_ai, self.export_ai)
+        self.ai_tools = (self.try_ai, self.import_ai, self.export_ai)
         for button in self.ai_tools:
             ai.addRow(button)
         ai.addRow(plain(tr(
-            "Local by default. Online generation sends text to OpenAI only after confirmation and uses a paid "
-            "API key. You can also use the exported kit with an image generator and import an empty room.",
-            "默认离线。在线生图需要 API 密钥，确认后才向 OpenAI 发送文字并计费。"
-            "也可把导出的文件交给 ChatGPT 生图，再导入空房间背景。",
-            "預設離線。線上生圖需要 API 金鑰，確認後才向 OpenAI 傳送文字並計費。"
-            "也可把匯出的檔案交給 ChatGPT 生圖，再匯入空房間背景。")))
+            "Made on this computer. You can also use the exported kit with an image generator and import an empty room.",
+            "在本机合成。也可把导出的文件交给 ChatGPT 生图，再导入空房间背景。",
+            "在本機合成。也可把匯出的檔案交給 ChatGPT 生圖，再匯入空房間背景。")))
         ai.addRow(self.prepare_ai)
         self.presets.buttonClicked.connect(self._preset)
         self._allow_decor()
@@ -578,12 +572,12 @@ class Studio(Qt.QDialog, RenderSession):
         self.ask(part + ": ")
 
     def ask(self, text):
-        """Put words in the assistant's box. Nothing is sent before the user presses Return."""
+        """Copy words for the user's own AI client. FormaMill sends nothing."""
+        from ...desktop_locale import ui_text
         from ...shell import current
-        shell = current()
-        if shell is None or shell.palette is None:
-            return
-        shell.palette.open(ask=True, text=" ".join(text.split()) + (" " if text.endswith(" ") else ""))
+        if (shell := current()) is not None:
+            shell.copy_request(text)
+            self.status.setText(ui_text("clients.copied"))
 
     def read_reply(self, data):
         """(what the customer sent, did the design change since)."""
@@ -643,7 +637,7 @@ class Studio(Qt.QDialog, RenderSession):
             except (ValueError, OSError) as exc:
                 self.status.setText(str(exc))
 
-    def _background(self, example, *, online=False):
+    def _background(self, example):
         from .render_background import Composition
         path = None
         if not example:
@@ -655,8 +649,6 @@ class Studio(Qt.QDialog, RenderSession):
             view = self.result.currentData().removesuffix("-mask")
             panel = Composition(self, self.folder, view, path, self.result_key)
             panel.show()
-            if online:
-                panel.describe()
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
 

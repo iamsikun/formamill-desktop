@@ -7,6 +7,7 @@ back corner of a side wall.
 """
 from __future__ import annotations
 
+from collections import Counter
 import math
 import re
 
@@ -153,6 +154,76 @@ def broken_rules(p, compiled):
             value = p["definitions"][p["instances"][subject]["definition"]][rule[4:]]
         if value < limit if rule.startswith("min_") else value > limit:
             issues.append({"code": "PROJECT_RULE_BROKEN", "subject": subject, "rule": key, "severity": "error"})
+    return issues
+
+
+def facing(rows, modules, focus=None):
+    """The horizontal direction from the front of a design to its back wall, and whether its runs face more than one way."""
+    directions, ends = Counter(), {r["module_id"] for r in rows if r["role"] == "side-L"}
+    for r in rows:
+        # An L-shaped corner has no left side, so its right side says where the back is.
+        if r["module_id"] in modules and (r["role"] == "side-L" or r["role"] == "side-R" and r["module_id"] not in ends):
+            directions[tuple(r["axes"][1])] += r["finished"][0]
+    if not directions:
+        for r in rows:
+            if (not focus or focus in (r["module_id"], r["part_id"])) and r["role"] == "board" and r["axes"][2][2] == 0:
+                directions[tuple(-n for n in r["axes"][2])] += r["finished"][1]
+    dx, dy, _ = directions.most_common(1)[0][0] if directions else (0, 1, 0)
+    opposed_x = (1, 0, 0) in directions and (-1, 0, 0) in directions
+    opposed_y = (0, 1, 0) in directions and (0, -1, 0) in directions
+    if not focus and opposed_x and not opposed_y and any(v[1] for v in directions):
+        dx, dy = 0, 1 if directions[0, 1, 0] >= directions[0, -1, 0] else -1
+    elif not focus and opposed_y and not opposed_x and any(v[0] for v in directions):
+        dx, dy = 1 if directions[1, 0, 0] >= directions[-1, 0, 0] else -1, 0
+    return dx, dy, len(directions) > 1
+
+
+def wall_fit(p, compiled):
+    """Whether the cabinets fit the room they are drawn in, with the room placed exactly as the photos place it."""
+    room = p["staging"]["room"]
+    rows = [r for r in compiled["parts"] if r["classification"] in ("make", "purchased")]
+    if not rows:
+        return []
+    dx, dy, _ = facing(rows, {r["module_id"] for r in rows})
+    boxes = {}
+    for r in rows:
+        corners = [[o + sum(r["axes"][i][k] * r["finished"][i] * (n >> i & 1) for i in range(3))
+                    for k, o in enumerate(r["origin"])] for n in range(8)]
+        points = [(dy * x - dx * y, dx * x + dy * y, z) for x, y, z in corners]
+        low, high = [min(c) for c in zip(*points)], [max(c) for c in zip(*points)]
+        a, b = boxes.get(r["module_id"], (low, high))
+        boxes[r["module_id"]] = [min(v) for v in zip(a, low)], [max(v) for v in zip(b, high)]
+    low = [min(v) for v in zip(*(a for a, _ in boxes.values()))]
+    high = [max(v) for v in zip(*(b for _, b in boxes.values()))]
+    low[2] = min(low[2], 0)                              # wall cabinets alone still hang above the floor
+    span = [b - a for a, b in zip(low, high)]
+    issues = []
+
+    def report(code, subject, detail, **more):
+        issues.append({"code": code, "subject": subject, "severity": "warning", "detail": detail, **more})
+
+    for axis, key, code in ((0, "width", "WALL_FIT_WIDTH"), (1, "depth", "WALL_FIT_DEPTH")):
+        if span[axis] > room[key]:
+            report(code, p["id"], f"The cabinets need {span[axis] / 1000:g} mm; the room has {room[key] / 1000:g} mm.")
+    for iid, (_, top) in sorted(boxes.items()):
+        if top[2] - low[2] > room["height"]:
+            report("WALL_FIT_HEIGHT", iid, f"Its top is at {(top[2] - low[2]) / 1000:g} mm; the ceiling is at {room['height'] / 1000:g} mm.")
+    if issues and any(row["code"] != "WALL_FIT_HEIGHT" for row in issues):
+        return issues                                    # without a fit there is no place on the wall to compare
+    slack = (room["width"] - span[0]) // 2
+    left = (low[0] + high[0]) // 2 + max(-slack, min(slack, room.get("offset", 0))) - room["width"] // 2
+    right, back = left + room["width"], high[1]
+    for n, row in enumerate(room.get("openings", []), 1):
+        wide, tall = row["size"]
+        sill = low[2] + row.get("sill", 0)
+        for iid, (a, b) in sorted(boxes.items()):
+            if row["wall"] == "back":
+                near, start, end = back - b[1], a[0] - left, b[0] - left
+            else:
+                near = a[0] - left if row["wall"] == "left" else right - b[0]
+                start, end = back - b[1], back - a[1]
+            if near < 100_000 and min(end, row["at"] + wide) > max(start, row["at"]) and min(b[2], sill + tall) > max(a[2], sill):
+                report("WALL_OPENING_BLOCKED", iid, f"It covers {row['kind']} {n} in the {row['wall']} wall.", other=f"opening-{n}")
     return issues
 
 

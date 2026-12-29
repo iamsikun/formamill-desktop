@@ -58,21 +58,10 @@ def test_repreview_subset_and_edited_values(live):
     plan_ = service.preview_local(service.bind(doc), [WIDER, TALLER])
     subset = service.repreview(plan_["proposal"], [WIDER])
     assert subset["commands"] == [WIDER] and plan_["proposal"] not in service.proposals
-    edited = service.repreview(subset["proposal"], [{**WIDER, "value": 650}], edited=True)
+    edited = service.repreview(subset["proposal"], [{**WIDER, "value": 650}])
     assert edited["change"]["measurements"][0]["result_um"] == 650_000
     with pytest.raises(Exception):
         service.repreview(edited["proposal"], [])
-
-
-def test_model_subset_keeps_the_user_words_check(live):
-    doc, host, service = live
-    turns = ["Make the box 70 cm wide and 80 cm tall."]
-    plan_ = service.preview_local(service.bind(doc), [{**WIDER, "value": 70, "unit": "cm"}, {**TALLER, "value": 80, "unit": "cm"}],
-                                  measurements={700_000, 800_000}, turns=turns)
-    subset = service.repreview(plan_["proposal"], [{**WIDER, "value": 70, "unit": "cm"}])
-    assert subset["can_apply"]
-    with pytest.raises(Exception):    # a value the user never stated is not accepted from the model plan
-        service.repreview(subset["proposal"], [{**WIDER, "value": 75, "unit": "cm"}])
 
 
 def test_external_receipt_after_approval(live):

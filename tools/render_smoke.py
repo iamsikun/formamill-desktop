@@ -351,43 +351,6 @@ def main():
     assert composite.zoom.value() == 100 and composite.centre == (.5, .5)
     composite.close()
     app.processEvents()
-    with patch("formamill.ui.views.render_online.generate_room", return_value=example.read_bytes()) as generate:
-        dialog.generate_ai.click()
-        app.processEvents()
-        prompt = dialog.findChild(Qt.QDialog, "FMGenerateRoom")
-        assert prompt and prompt.isVisible() and not generate.called
-        prompt.grab().save(str(folder / "room-request.png"))
-        prompt.prompt.setPlainText("   ")
-        prompt.send.click()
-        assert not generate.called
-        prompt.prompt.setPlainText("白色石材墙，原木色地板。")
-        prompt.secret.setText("EXAMPLE_KEY")
-        prompt.send.click()
-        prompt.send.click()
-        assert prompt.timer.isActive() and not prompt.secret.text()
-        composite = prompt.parentWidget()
-        deadline = time.monotonic() + 10
-        while not composite.save_room.isVisible():
-            app.processEvents()
-            assert time.monotonic() < deadline
-            time.sleep(.02)
-        generate.assert_called_once()
-        assert generate.call_args.args == ("白色石材墙，原木色地板。", "16:9")
-        assert generate.call_args.kwargs["api_key"] == "EXAMPLE_KEY"
-        assert composite.result.size() == composite.hero.size()
-        with patch.object(Qt.QFileDialog, "getSaveFileName", return_value=(str(folder / "空房间.png"), "")):
-            composite.save_room.click()
-        assert Image.open(folder / "空房间.png").size == Image.open(example).size
-        app.processEvents()
-        composite.new_room.click()
-        app.processEvents()
-        prompt = composite.findChild(Qt.QDialog, "FMGenerateRoom")
-        assert prompt.isVisible()
-        stop = prompt.stop
-        prompt.cancel.click()
-        assert stop.is_set()
-        generate.assert_called_once()
-        composite.close()
     recipe = folder / "配方.json"
     with patch.object(Qt.QFileDialog, "getSaveFileName", return_value=(str(recipe), "")):
         dialog._save_settings()

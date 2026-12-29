@@ -254,7 +254,7 @@ def decorate(scene, depth, surfaces=True):
     for rows in layout.modules.values():
         closed = any(r["role"].startswith(("door-", "drawer-")) for r in rows)
         glazed = any(r["material"] == "REF_GLASS_6" for r in rows)
-        inward = next((np.asarray(r["axes"][1]) @ layout.axes.T for r in rows if r["role"] == "side-L"),
+        inward = next((np.asarray(r["axes"][1]) @ layout.axes.T for r in rows if r["role"] in ("side-L", "side-R")),
                       np.array([0, 1, 0]))
         for row in rows:
             if row.get("outline") or row["operation_ids"] or count >= 48:

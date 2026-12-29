@@ -6,7 +6,6 @@ import pytest
 
 from formamill.agent_commands import build_candidate
 from formamill.agent_service import Journal, LOCAL, Service
-from formamill.design_agent import quick_plan
 from formamill.domain import add, compile_project, definition, placement
 from formamill.fixtures import syn_box, syn_ops
 
@@ -101,11 +100,6 @@ def test_a01_language_units_and_idempotency(live):
     cases = json.loads((Path(__file__).parents[1] / "fixtures/agent/acceptance.json").read_text(encoding="utf-8"))["cases"]
     case = next(case for case in cases if case["id"] == "A01")
     expected = case["expect"]
-    context = {"summary": result(service.invoke("summary", {"document": service.bind(doc)["document"]})),
-               "selection": host.selection(doc), "neighbors": {}}
-    for lang in ("en", "zh"):
-        plan = quick_plan(context, [case[f"request_{lang}"]], lang)
-        assert plan["commands"] == [adjustment()]
     proposal = preview(doc, service)
     assert proposal["change"]["measurements"][0]["result_um"] == expected["preview_width"]
     assert doc.project["definitions"]["box"]["width"] == expected["before_commit"]
@@ -153,18 +147,12 @@ def test_a03_neighbors_and_a04_run(live):
     assert change["measurements"][0]["result_um"] == 2100000
 
 
-def test_a05_front_and_a13_photo(live):
+def test_a05_front(live):
     doc, host, service = live
     doc.project["definitions"]["box"]["doors"] = 2
-    context = {"summary": result(service.invoke("summary", {"document": service.bind(doc)["document"]})),
-               "selection": host.selection(doc), "neighbors": {}}
-    plan = quick_plan(context, ["把门改成两个抽屉"], "zh")
-    updated, _, _ = build_candidate(doc.project, plan["commands"])
+    updated, _, _ = build_candidate(doc.project, [{"action": "SetFront", "target": "box", "front": "drawers", "count": 2}])
     d = updated["definitions"]["box"]
     assert (d["doors"], d["drawers"], d["shelves"]) == (0, 2, {})
-    photo = quick_plan(context, ["Guess the size from this photo and make it wider by 5 cm."], "en")
-    assert photo["status"] == "clarify"
-    assert not photo["commands"]
 
 
 def test_a06_stale_and_a07_geometry(live):
@@ -235,54 +223,11 @@ def test_durable_receipt_after_new_service_instance(live):
     assert host.calls == 1
 
 
-def test_model_clarification_and_pending_measurements(live, tmp_path):
-    from formamill.design_agent import Conversation, measurements
-
-    doc, host, service = live
-    doc.project["instances"]["copy"] = placement("box", (1000, 0, 0))
-    selection = host.selection(doc)
-    binding = service.bind(doc)
-    summary = result(service.invoke("summary", {"document": binding["document"]}))
-    context = {"summary": summary, "selection": selection, "neighbors": {}}
-    first = ["把选中的柜子加宽 5 厘米"]
-    question = quick_plan(context, first, "zh")
-    assert question["status"] == "clarify" and not question["commands"]
-    log = Conversation(tmp_path, "session")
-    log.append("clarify", user_turns=first, binding=binding, selection=selection, text=question["message"])
-    log = Conversation(tmp_path, "session")
-    turns = [*log.clarification(binding, selection), "只改这一个"]
-    plan = quick_plan(context, turns, "zh")
-    proposal = service.preview_local(binding, plan["commands"], measurements=measurements(turns), turns=turns)
-    assert proposal["change"]["instances"] == ["box"]
-    assert proposal["change"]["measurements"][0]["result_um"] == 650000
-    service.event(doc)
-    assert not log.clarification(service.bind(doc), selection)
-
-
 def test_pairing_blocks_semantic_project_change(live):
     doc, host, service = live
     binding = service.bind(doc)
     doc.project["id"] = "other-project"
     error(service.invoke("summary", {"document": binding["document"]}, "client-a"), "ACCESS_DENIED")
-
-
-def test_model_repeated_tool_calls_stop_without_mutation(live):
-    from formamill.agent_providers import Completion, Message, ProviderConfig, ToolCall
-    from formamill.design_agent import run_turn
-
-    class RepeatedProvider:
-        config = ProviderConfig(mode="tools")
-
-        def complete(self, messages, **kwargs):
-            calls = (ToolCall("read", "read_context", {}),)
-            return Completion(text="", calls=calls, usage={}, model="test", seconds=0,
-                              assistant=Message("assistant", calls=calls))
-
-    doc, host, service = live
-    context = {"summary": {}, "selection": {"instances": []}, "neighbors": {}}
-    with pytest.raises(ValueError, match="without making progress"):
-        run_turn(RepeatedProvider(), context, ["Explain what is present."], allow_shortcuts=False)
-    assert host.calls == 0
 
 
 def test_render_approval_is_for_the_exact_recipe_once(live):
@@ -332,28 +277,38 @@ def test_render_approval_is_for_the_exact_recipe_once(live):
     error(service.invoke("render", args, "client-a"), "STALE_DOCUMENT")
 
 
-def test_render_plan_cannot_inject_model_edits(live):
-    from formamill.agent_providers import ProviderConfig
-    from formamill.design_agent import run_turn
-
-    class Provider:
-        config = ProviderConfig(mode="json")
-        plan = {"status": "render", "commands": [], "message": "检查后出图。",
-                "settings": {"preset": "boutique", "aspect": "4:5", "product_mask": True,
-                             "views": ["overview"], "finishes": [{"target": "body", "finish": "walnut"}]}}
-
-        def structured(self, messages, **kwargs):
-            return deepcopy(self.plan), {}
-
+def test_client_creates_a_project_after_approval_and_goes_on_in_it(live):
     doc, host, service = live
-    provider = Provider()
-    context = {"summary": {}, "selection": {"instances": []}, "neighbors": {}}
-    plan, _ = run_turn(provider, context, ["渲染一张竖版胡桃木暖光主图，附产品蒙版。"])
-    assert plan["settings"]["lighting"] == 100 and plan["settings"]["product_mask"]
-    assert quick_plan(context, ["渲染"], "zh")["status"] == "render"
-    with pytest.raises(ValueError, match="explicit request"):
-        run_turn(provider, context, ["What is the size?"], allow_shortcuts=False)
-    provider.plan.update(status="propose", commands=[adjustment()])
-    with pytest.raises(ValueError, match="separate"):
-        run_turn(provider, context, ["Render it with blue doors."], allow_shortcuts=False)
-    assert host.calls == 0 and service.bind(doc)["revision"] == compile_project(syn_box())["revision"]
+    asked = []
+    service.on_authorize = lambda *a: asked.append(a)
+
+    def create(draft):
+        new = Doc(draft, "created")
+        host.open.append(new)
+        host.current = new
+        return new
+
+    host.create = create
+    args = {"label": "Guest wardrobe", "template": "blank"}
+    error(service.invoke("create_project", args, "client-a"), "APPROVAL_REQUIRED")
+    assert len(host.open) == 1 and asked == [("client-a", "create_project", args)]
+    service.authorize_action(*asked[0])
+    error(service.invoke("create_project", {**args, "label": "Other"}, "client-a"), "APPROVAL_REQUIRED")
+    made = result(service.invoke("create_project", args, "client-a"))
+    assert made["label"] == "Guest wardrobe" and host.read(host.current)["label"] == "Guest wardrobe"
+    error(service.invoke("create_project", args, "client-a"), "APPROVAL_REQUIRED")        # one approval, one project
+    assert len(result(service.invoke("documents", {}, "client-a"))["documents"]) == 2
+    binding = {k: made[k] for k in ("document", "project", "revision", "sequence")}
+    result(service.invoke("preview", {**binding, "commands": [
+        {"action": "Insert", "id": "A", "family": "base", "width": 600, "depth": 560, "height": 720, "unit": "mm"}]}, "client-a"))
+    service.closed(doc)
+    assert result(service.invoke("summary", {"document": made["document"]}, "client-a"))["label"] == "Guest wardrobe"
+    service.closed(host.current)
+    error(service.invoke("documents", {}, "client-a"), "ACCESS_DENIED")
+
+
+def test_read_only_client_cannot_ask_for_a_project(live):
+    _, _, service = live
+    service.grant("reader", write=False)
+    error(service.invoke("create_project", {"label": "X", "template": "blank"}, "reader"), "ACCESS_DENIED")
+    assert result(service.invoke("documents", {}, "reader")) == {"documents": []}

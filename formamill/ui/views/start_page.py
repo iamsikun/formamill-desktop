@@ -206,23 +206,11 @@ class StartPage(Qt.QWidget):
         menu.clear()
         s = self.shell
         menu.addAction(ui_text("start.new.empty")).triggered.connect(lambda: s.guard(lambda: s.actions.new("blank")))
-        if s._assistant_config() is not None:
-            menu.addAction(ui_text("start.new.draft")).triggered.connect(lambda: s.guard(self.draft))
         menu.addAction(ui_text("start.new.skp")).triggered.connect(lambda: s.guard(s.actions.import_reference))
         menu.addAction(ui_text("start.new.skp_photos")).triggered.connect(lambda: s.guard(s.actions.skp_photos))
         menu.addAction(ui_text("start.new.dxf")).triggered.connect(lambda: s.guard(s.actions.import_dxf))
         menu.addAction(ui_text("start.new.skp_panels")).triggered.connect(lambda: s.guard(s.actions.skp_panels))
         # Room templates need the catalogue of W9; the entry stays hidden until it exists (no disabled promises).
-
-    def draft(self):
-        """Draft from notes: a new empty project, then the brief drafted by the configured model (fields stay
-        editable in the Inspector; nothing is applied to the furniture)."""
-        s = self.shell
-        text_value, ok = Qt.QInputDialog.getMultiLineText(s.window, ui_text("start.new.draft"), ui_text("brief.notes"))
-        if not ok or not text_value.strip():
-            return
-        s.actions.new("blank")
-        s.palette.open(ask=True, text=text_value)
 
     def _open(self, item):
         row = item.data(0, ROLE) if item else None

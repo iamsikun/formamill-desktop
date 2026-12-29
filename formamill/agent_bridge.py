@@ -15,7 +15,7 @@ from threading import BoundedSemaphore, Lock, Thread
 from urllib.parse import urlsplit
 
 
-MAX_REQUEST = 512 * 1024
+MAX_REQUEST = 4 * 1024 * 1024
 MAX_RESPONSE = 16 * 1024 * 1024
 CALL_PATH = "/v1/invoke"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -103,7 +103,7 @@ class BridgeClient:
             if not isinstance(pairing, Pairing):
                 pairing = Pairing.load(pairing)
         except (OSError, ValueError):
-            return failure("NOT_CONNECTED", "Pair this client in the FormaMill Design Assistant.", retryable=True)
+            return failure("NOT_CONNECTED", "Pair this client in FormaMill, under Settings > AI clients.", retryable=True)
         try:
             body = _json_bytes({"name": name, "arguments": args})
         except (TypeError, ValueError, RecursionError):

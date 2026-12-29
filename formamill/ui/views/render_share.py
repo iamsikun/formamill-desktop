@@ -84,7 +84,7 @@ class ShareWindow(JobWindow):
         rows.addWidget(section(tr("Places to stop", "停留位置", "停留位置")))
         rows.addWidget(plain("\n".join(f"{n}  {p.get('name') or p['camera']}" for n, p in enumerate(story.get("places", []), 1)) or
                              tr("Good places are found automatically.", "将自动选取合适的位置。", "將自動選取合適的位置。")))
-        rows.addWidget(self.button(tr("Ask the assistant to write the tour…", "请助手编写漫游…", "請助手編寫漫遊…"), self._write))
+        rows.addWidget(self.button(tr("Copy a tour request for your AI client", "复制漫游请求给 AI 客户端", "複製漫遊請求給 AI 用戶端"), self._write))
         if story.get("title"):
             self.name.setText(story["title"])
         self.living = Qt.QWidget()
@@ -100,7 +100,7 @@ class ShareWindow(JobWindow):
         self.around = self._check(rows, tr("Look around the room", "可环视房间", "可環視房間"), False)
         own = bool((self.compiled.get("visual") or {}).get("staging", {}).get("room"))
         self.around.setEnabled(own)
-        self.around.setToolTip("" if own else tr("Add a room to this design first. You can ask the assistant.",
+        self.around.setToolTip("" if own else tr("Add a room to this design first. An AI client can do it.",
                                                  "请先为工程添加房间，可请助手完成。", "請先為工程加入房間，可請助手完成。"))
         form.addWidget(section(tr("Also show", "同时显示", "同時顯示")))
         self.apart = self._check(form, tr("Take the furniture apart", "可拆开家具查看", "可拆開家具檢視"), False)
@@ -202,7 +202,7 @@ class ShareWindow(JobWindow):
                  extra=[*extra, "--cache", self.work / "space"])
 
     def _write(self):
-        """The request goes into the assistant's box. The user reads it and sends it."""
+        """The request goes to the clipboard, for the user's own AI client."""
         self.studio.ask(tr("Write a customer tour for this design: save eye-height cameras on free floor that show every cabinet, "
                            "give each place a short name and one plain sentence, and set the order.",
                            "为此设计编写客户漫游：在可站立处保存视线高度的相机，展示每个柜子；为每个位置写简短名称和一句说明，并排好顺序。",
@@ -288,7 +288,7 @@ class ShareWindow(JobWindow):
         self.part = plain(tr("Click a part in the picture.", "点击照片中的板件。", "點擊照片中的板件。"))
         self.controls.addWidget(section(tr("Selected part", "所选板件", "所選板件")))
         self.controls.addWidget(self.part)
-        self.ask = self.button(tr("Ask the assistant about it…", "就它询问助手…", "就它詢問助手…"), self._ask)
+        self.ask = self.button(tr("Copy for your AI client", "复制给 AI 客户端", "複製給 AI 用戶端"), self._ask)
         self.ask.setEnabled(False)
         self.controls.addWidget(self.ask)
 

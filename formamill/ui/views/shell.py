@@ -134,7 +134,7 @@ class TopBar(Qt.QToolBar):
 
 
 class StatusWidgets:
-    """Hint, Measurements box, units, issues, trust state and assistant state."""
+    """Hint, Measurements box, units, issues, trust state and connected AI clients."""
 
     def __init__(self, shell, bar):
         self.shell = shell
@@ -153,15 +153,15 @@ class StatusWidgets:
         self.issues.clicked.connect(lambda: shell.set_stage("check"))
         self.trust = label("", None, "warn")
         self.trust.setObjectName("FMTrust")
-        self.assistant = label("", None)
-        self.assistant.setObjectName("FMAssistantState")
+        self.clients = label("", None)
+        self.clients.setObjectName("FMClientState")
         self.drafts = Qt.QPushButton(objectName="FMDrafts")
         self.drafts.setProperty("link", True)
         self.drafts.clicked.connect(self._stop_drafts)
         bar.addWidget(self.hint, 1)
-        for w in (self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant, self.drafts):
+        for w in (self.measure_label, self.measure, self.units, self.issues, self.trust, self.clients, self.drafts):
             bar.addPermanentWidget(w)
-        self.widgets = [self.hint, self.measure_label, self.measure, self.units, self.issues, self.trust, self.assistant, self.drafts]
+        self.widgets = [self.hint, self.measure_label, self.measure, self.units, self.issues, self.trust, self.clients, self.drafts]
 
     def _service(self):
         controller = self.shell.assistant
@@ -172,9 +172,9 @@ class StatusWidgets:
             service.stop_drafts()
         self.drafts.hide()
 
-    def update(self, compiled, config, prefs):
+    def update(self, compiled, clients, prefs):
         lang = language_code()
-        status = models.status_bar(compiled, config, lang)
+        status = models.status_bar(compiled, clients, lang)
         self.hint.setText(self.shell.hint_text or ui_text("status.hint.default"))
         self.measure_label.setText(ui_text(self.shell.measure_caption or "measurements"))
         self.measure.setToolTip(ui_text("measurements.tip"))
@@ -185,12 +185,12 @@ class StatusWidgets:
         self.issues.setIcon(theme.icon("warn", "warn", 14))
         self.trust.setText(status["trust"])
         self.trust.setToolTip(status["trust_tip"])
-        self.assistant.setText(status["assistant"])
+        self.clients.setText(status["clients"])
         service = self._service()
         left = sum(service.drafts.values()) if service is not None else 0
         self.drafts.setText(ui_text("status.drafts", n=left))
         self.drafts.setVisible(left > 0)
-        for widget in (self.units, self.trust, self.assistant, self.measure_label):
+        for widget in (self.units, self.trust, self.clients, self.measure_label):
             widget.setMinimumWidth(widget.sizeHint().width())
         # With no project open (Start), the model hint and the Measurements box have nothing to act on.
         modelling = compiled is not None and self.shell.stage != "start"
@@ -347,7 +347,7 @@ class MainShell(QtCore.QObject):
             if dock in (self.left, self.right):
                 continue
             if not dock.property("fm_kept_hidden"):
-                # A stock dock (model tree, properties, the engineering assistant) that shows itself later, e.g. when
+                # A stock dock (model tree, properties, the engineering AI clients panel) that shows itself later, e.g. when
                 # a request arrives, is hidden again outside engineering mode.
                 dock.setProperty("fm_kept_hidden", True)
                 dock.visibilityChanged.connect(
@@ -633,23 +633,26 @@ class MainShell(QtCore.QObject):
         right = self.panels["right"].get(stage)
         if right is not None:
             self.right_stack.setCurrentWidget(right)
-        self.status.update(compiled, self._assistant_config(), self.prefs)
+        self.status.update(compiled, self.connected_clients(), self.prefs)
         for hook in list(self.refresh_hooks):
             hook()
 
     refresh_hooks = []
 
-    def _assistant_config(self):
-        """The saved model configuration, or None when no model has been set up (the ask row then becomes
-        "Set up the assistant…" and nothing else changes)."""
-        import os
-        try:
-            from ...agent_providers import _config_path, load_config
-            if not _config_path().is_file() and not os.environ.get("FORMAMILL_LLM_ENDPOINT"):
-                return None
-            return load_config()
-        except Exception:
-            return None
+    def connected_clients(self):
+        dock = self.actions.assistant_dock
+        return len(dock.pairings) if dock else 0
+
+    def copy_request(self, words):
+        """Put a request on the clipboard for the user's own AI client, with the project, revision and selection."""
+        p = self.context.project()
+        if p is not None:
+            chosen = self.context.selection()
+            ids = ", ".join(chosen["instances"] or chosen["boards"]) or "—"
+            words = (words.strip() + "\n\n" if words.strip() else "") + ui_text(
+                "clients.request", project=p["label"], rev=self.context.revision()[:6], ids=ids)
+        Qt.QApplication.clipboard().setText(words)
+        self.window.statusBar().showMessage(ui_text("clients.copied"), 6000)
 
     def install_palette_field(self):
         field = Qt.QPushButton(objectName="FMPaletteField")
@@ -662,8 +665,8 @@ class MainShell(QtCore.QObject):
             field.setText(ui_text("palette.field") + "    " + key_hint("Ctrl+K"))
             field.setAccessibleName(ui_text("palette.field"))
         self.refresh_hooks.append(text)
-        self.settings_hooks.append(lambda menu: menu.addAction(ui_text("cmd.assistant_settings")).triggered.connect(
-            lambda: self.guard(self.assistant_settings)))
+        self.settings_hooks.append(lambda menu: menu.addAction(ui_text("cmd.ai_clients")).triggered.connect(
+            lambda: self.guard(self.client_settings)))
 
     def show_activity(self):
         for i, (key, _w, _icon) in enumerate(self.left_tabs):
@@ -671,13 +674,12 @@ class MainShell(QtCore.QObject):
                 self.left.show()
                 self.left_tabs_widget.setCurrentIndex(i)
 
-    def assistant_settings(self):
-        """Settings › Assistant and connections: model, keys, pairing and disconnecting live here, not in the model view."""
+    def client_settings(self):
+        """Settings › AI clients: pairing and disconnecting live here, not in the model view."""
         dock = self.actions.assistant_dock
         if dock is None:
             return
         menu = Qt.QMenu(self.window)
-        menu.addAction(ui_text("assist.model_settings")).triggered.connect(lambda: self.guard(dock.settings))
         menu.addAction(ui_text("assist.connect")).triggered.connect(lambda: self.guard(dock.connect_dialog))
         disconnect = menu.addAction(ui_text("assist.disconnect"))
         disconnect.setEnabled(bool(dock.pairings))

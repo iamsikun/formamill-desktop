@@ -10,7 +10,7 @@ from ...desktop_locale import language_code, ui_text
 from ...freecad_host import COLORS as MATERIAL_COLORS
 from .. import inspector as model, visuals
 from ..units import format_length
-from . import theme
+from . import production_view, theme
 from .diagrams import EdgeDiagram, RunStrip, ShelfDiagram
 from .widgets import show_all, LengthField, Section, Segmented, button, chip, clear, label, set_prop
 
@@ -280,9 +280,13 @@ class InspectorView(Qt.QScrollArea):
                                  on_commit=lambda v, key=key: self._stock(p, key, v))
             field.setObjectName(f"FMStock_{key}")
             shop.body.addWidget(field)
+        from ..make import own_sheets
+        if compiled and (own := own_sheets(compiled, language_code(), self.shell.prefs.units)):
+            shop.body.addWidget(label(own, "hint", wrap=True))
         rates = label(view["rates"], None, "warn" if unpriced else "ok")
         shop.row(ui_text("ins.rates"), rates)
         self.layout_.addWidget(shop)
+        production_view.project_sections(self, p, compiled)
         self._scope_section(p, compiled)
 
     def _choice(self, options, current, on_change, name):
@@ -310,6 +314,34 @@ class InspectorView(Qt.QScrollArea):
         picker.show()
         self.picker = picker
 
+    def _room_section(self, p):
+        room = p.get("staging", {}).get("room")
+        openings = len((room or {}).get("openings", []))
+        section = Section(ui_text("ins.room"), ui_text("ins.room.openings", n=openings) if openings else "")
+        if room:
+            line = Qt.QHBoxLayout()
+            for field, key in (("width", "W"), ("depth", "D"), ("height", "H")):
+                f = self._length(ui_text(f"dim.{key}"), room[field], show_unit=False, on_commit=lambda value, field=field:
+                                 self.apply([model.room_command(**{field: value})], "Change room size"))
+                f.setObjectName(f"FMRoom_{field}")
+                line.addWidget(f)
+            section.body.addLayout(line)
+            section.body.addWidget(button(ui_text("ins.room.remove"), link=True, callback=lambda: self.apply(
+                [model.room_command(remove=True)], "Remove room size")))
+        else:
+            add = button(ui_text("ins.room.add"), link=True, icon_name="plus",
+                         callback=lambda: self.apply([model.room_command()], "Set room size"))
+            add.setObjectName("FMAddRoom")
+            section.body.addWidget(add)
+        section.body.addWidget(label(ui_text("ins.room.hint"), "hint", wrap=True))
+        self.layout_.addWidget(section)
+
+    def _bay(self, *args):
+        combo = self._choice(*args)              # narrow, so the length beside it stays readable
+        combo.setMinimumContentsLength(4)
+        combo.setMaximumWidth(84)
+        return combo
+
     def _look_section(self, p, lang):
         v = visuals.look_view(p, lang)
         look = Section(ui_text("vis.look"))
@@ -333,6 +365,7 @@ class InspectorView(Qt.QScrollArea):
                                            self._finish(surface, k, caption, current), f"FMFinish_{surface}"))
         look.body.addWidget(label(ui_text("vis.look.hint"), "hint", wrap=True))
         self.layout_.addWidget(look)
+        self._room_section(p)
         rows = visuals.item_rows(p, lang)
         items = Section(ui_text("vis.items"), "" if rows else ui_text("vis.items.none"))
         items.body.addWidget(label(ui_text("vis.items.hint"), "hint", wrap=True))
@@ -445,29 +478,48 @@ class InspectorView(Qt.QScrollArea):
         self.layout_.addWidget(size)
 
         fronts = Section(ui_text("ins.fronts"))
-        seg = Segmented([(k, ui_text(f"front.{k}")) for k in ("open", "doors", "drawers")], v["front"])
+        seg = Segmented([(k, ui_text(f"front.{k}")) for k in v["fronts"]], v["front"])
         seg.changed.connect(lambda f: self._edit(p, iid, lambda s: model.front_command(p, iid, f, max(1, v["count"]), s),
                                                  "Edit FormaMill module"))
         fronts.body.addWidget(seg)
-        if v["front"] != "open":
+        if v["front"] != "open" and (v["corner"] or {}).get("type") != "L":
             count = Qt.QSpinBox()
             count.setRange(1, 12)
             count.setValue(v["count"])
             count.setObjectName("FMFrontCount")
             count.editingFinished.connect(lambda: count.value() != v["count"] and self._edit(
-                p, iid, lambda s: model.front_command(p, iid, v["front"], count.value(), s), "Edit FormaMill module"))
-            fronts.row(ui_text("ins.count"), count, stretch=False)
-        if v["front"] == "doors":
+                p, iid, lambda s: model.mixed_command(p, iid, s, count=count.value()) if v["front"] == "mixed"
+                else model.front_command(p, iid, v["front"], count.value(), s), "Edit FormaMill module"))
+            fronts.row(ui_text("ins.doors" if v["front"] == "mixed" else "ins.count"), count, stretch=False)
+        if v["front"] == "mixed":
+            def mixed(**changes):
+                self._edit(p, iid, lambda s: model.mixed_command(p, iid, s, **changes), "Edit FormaMill module")
+
+            drawers = Qt.QSpinBox()
+            drawers.setRange(1, 12)
+            drawers.setValue(v["drawers"])
+            drawers.setObjectName("FMDrawerCount")
+            drawers.editingFinished.connect(lambda: drawers.value() != v["drawers"] and mixed(drawers=drawers.value()))
+            fronts.row(ui_text("ins.drawers"), drawers, stretch=False)
+            fronts.body.addWidget(self._length(ui_text("ins.zone"), v["drawer_zone"]["height"],
+                                               on_commit=lambda value: mixed(height=value)))
+            at = Segmented([(k, ui_text(f"zone.{k}")) for k in ("top", "bottom")], v["drawer_zone"]["at"])
+            at.changed.connect(lambda k: mixed(at=k))
+            fronts.body.addWidget(at)
+        if v["front"] in ("doors", "mixed") and (v["corner"] or {}).get("type") != "L":
             glass = Qt.QCheckBox(ui_text("ins.glass"))
             glass.setChecked(v["glass"])
             glass.toggled.connect(lambda on: self._edit(p, iid, lambda s: model.glass_command(p, iid, on, s),
                                                         "Edit FormaMill module"))
             fronts.body.addWidget(glass)
         self.layout_.addWidget(fronts)
+        if v["family"] == "corner":
+            self._corner_section(v, p, iid)
 
         if v["front"] != "drawers" and v["family"] not in ("panel", "worktop"):
             interior = Section(ui_text("ins.interior"), ui_text("ins.shelves.sum", n=len(v["shelves"])))
-            diagram = ShelfDiagram(v["size"]["width"], v["size"]["height"], v["construction"]["thickness"], v["shelves"])
+            diagram = ShelfDiagram(v["size"]["width"], v["size"]["height"], v["construction"]["thickness"], v["shelves"],
+                                   dividers=v["dividers"], rails=v["rails"], bays=v["shelf_bays"])
             diagram.setObjectName("FMShelfDiagram")
             diagram.moved.connect(lambda key, z: self._edit(p, iid, lambda s: model.shelf_command(p, iid, key, z, s),
                                                             "Move shelf"))
@@ -477,6 +529,9 @@ class InspectorView(Qt.QScrollArea):
                 f = self._length(key.upper(), z, on_commit=lambda value, key=key: self._edit(
                     p, iid, lambda s: model.shelf_command(p, iid, key, value, s), "Move shelf"))
                 line.addWidget(f, 1)
+                if v["dividers"]:
+                    line.addWidget(self._bay(v["bays"], v["shelf_bays"].get(key, 0), lambda n, key=key: self._edit(
+                        p, iid, lambda s: model.shelf_bay_command(p, iid, key, n, s), "Move shelf"), f"FMShelfBay_{key}"))
                 line.addWidget(button(ui_text("ins.shelf.remove"), link=True, callback=lambda key=key: self._edit(
                     p, iid, lambda s: model.remove_shelf_command(p, iid, key, s), "Remove shelf")))
                 interior.body.addLayout(line)
@@ -485,6 +540,8 @@ class InspectorView(Qt.QScrollArea):
             add.setObjectName("FMAddShelf")
             interior.body.addWidget(add)
             interior.body.addWidget(label(ui_text("ins.shelf.hint"), "hint", wrap=True))
+            if (v["corner"] or {}).get("type") != "L":
+                self._uprights(interior, v, p, iid)
             self.layout_.addWidget(interior)
 
         materials = Section(ui_text("ins.materials"))
@@ -499,6 +556,11 @@ class InspectorView(Qt.QScrollArea):
         grain = Segmented(v["grains"], v["grain"])
         grain.changed.connect(lambda g: self._edit(p, iid, lambda s: model.grain_command(p, iid, g, s), "Edit grain"))
         materials.stack(ui_text("ins.grain"), grain)
+        for kind, chosen, options in v["hardware"]:
+            materials.row(ui_text(f"hw.{kind}"), self._choice(options, chosen, lambda sku, kind=kind: self._edit(
+                p, iid, lambda s: model.hardware_command(p, iid, kind, sku, s), "Choose hardware"), f"FMHardware_{kind}"))
+        if v["hardware"]:
+            materials.body.addWidget(label(ui_text("ins.hw.hint"), "hint", wrap=True))
         self.layout_.addWidget(materials)
 
         if v["family"] not in ("panel", "worktop"):
@@ -550,6 +612,45 @@ class InspectorView(Qt.QScrollArea):
         for row_ in v["completeness"]:
             manufacturing.row(row_["label"], label(row_["status"], None, row_["tone"]))
         self.layout_.addWidget(manufacturing)
+
+    def _corner_section(self, v, p, iid):
+        corner = v["corner"] or {"type": "none"}
+        section = Section(ui_text("ins.corner"))
+        seg = Segmented([(k, ui_text(f"corner.{k}")) for k in ("none", "L", "blind")], corner["type"])
+        seg.setObjectName("FMCornerType")
+        seg.changed.connect(lambda k: self._edit(p, iid, lambda s: model.corner_command(p, iid, k, scope=s), "Edit corner"))
+        section.body.addWidget(seg)
+        if corner["type"] != "none":
+            section.body.addWidget(self._length(
+                ui_text(f"ins.corner.{corner['type']}"), corner["arm" if corner["type"] == "L" else "blind"],
+                on_commit=lambda value: self._edit(p, iid, lambda s: model.corner_command(p, iid, corner["type"], value, s),
+                                                   "Edit corner")))
+        self.layout_.addWidget(section)
+
+    def _uprights(self, section, v, p, iid):
+        """Dividers and hanging rails, one line each, like the shelves above them."""
+        def line(kind, key, value, commit, bay=None):
+            row = Qt.QHBoxLayout()
+            row.addWidget(self._length(key.upper(), value, on_commit=commit), 1)
+            if bay is not None and v["dividers"]:
+                row.addWidget(bay)
+            row.addWidget(button(ui_text("ins.shelf.remove"), link=True, callback=lambda: self._edit(
+                p, iid, lambda s: model.remove_interior_command(p, iid, kind, key, s), f"Remove {kind}")))
+            section.body.addLayout(row)
+
+        for key, x in v["dividers"]:
+            line("divider", key, x, lambda value, key=key: self._edit(
+                p, iid, lambda s: model.divider_command(p, iid, key, value, s), "Move divider"))
+        for key, z, bay in v["rails"]:
+            line("rail", key, z, lambda value, key=key, bay=bay: self._edit(
+                p, iid, lambda s: model.rail_command(p, iid, key, value, bay, s), "Move rail"),
+                self._bay(v["bays"], bay, lambda n, key=key, z=z: self._edit(
+                    p, iid, lambda s: model.rail_command(p, iid, key, z, n, s), "Move rail"), f"FMRailBay_{key}"))
+        for kind, make in (("divider", model.add_divider_command), ("rail", model.add_rail_command)):
+            add = button(ui_text(f"ins.{kind}.add"), link=True, icon_name="plus",
+                         callback=lambda make=make, kind=kind: self._edit(p, iid, lambda s: make(p, iid, s), f"Add {kind}"))
+            add.setObjectName(f"FMAdd{kind.title()}")
+            section.body.addWidget(add)
 
     def _fittings_section(self, p, iid):
         """Finish, handle, legs and trim. Collapsed to one line, so selecting a cabinet builds no extra controls."""
@@ -641,12 +742,13 @@ class InspectorView(Qt.QScrollArea):
         ops = Section(ui_text("ins.ops"), ui_text("ins.ops.sum", n=len(v["operations"])))
         if not v["operations"]:
             ops.body.addWidget(label(ui_text("ins.ops.none"), "hint"))
-        for op in v["operations"]:
+        if v["hole_marks"]:
+            ops.body.addWidget(production_view.BoardHoles(*v["finished"][:2], v["hole_marks"]))
+            ops.body.addWidget(label(ui_text("prod.holes.legend"), "hint", wrap=True))
+        for group in v["hole_groups"]:
             line = Qt.QHBoxLayout()
-            size_text = " × ".join(format_length(x) for x in op["size"])
-            line.addWidget(label(f"{op['type']} · {size_text}" + (f" × {format_length(op['depth'])}" if op["depth"] else "")))
-            line.addStretch(1)
-            line.addWidget(chip(ui_text(f"src.{op['source']}")))
+            line.addWidget(label(group["text"], wrap=True), 1)
+            line.addWidget(chip(ui_text("src.rule" if group["generated"] else "src.manual")))
             ops.body.addLayout(line)
         self.layout_.addWidget(ops)
         parent = button(ui_text("ins.parent"), link=True, callback=lambda: (

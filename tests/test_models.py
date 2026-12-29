@@ -111,13 +111,10 @@ def test_beside_places_clear_of_the_cabinet(side):
 
 def test_an_agent_designs_a_handle_and_uses_it_in_one_batch():
     example = models.guide()["example"]
-    p, after, _ = run(cabinet(), example, {"action": "SetFitting", "target": "b1", "part": "handle", "model": "leaf-pull"},
-                      allowed_measurements=set())       # no size in the request, and none is needed for a look
+    p, after, _ = run(cabinet(), example, {"action": "SetFitting", "target": "b1", "part": "handle", "model": "leaf-pull"})
     assert after["visual"]["models"]["leaf-pull"]["shapes"][0]["radius"] == 5000
     with pytest.raises(DesignError, match="still used"):
         run(p, {"action": "RemoveModel", "id": "leaf-pull"})
-    with pytest.raises(DesignError, match="Confirm the exact measurement"):
-        run(cabinet(), {"action": "SetDimension", "target": "b1", "field": "width", "value": 700, "unit": "mm"}, allowed_measurements=set())
 
 
 @pytest.mark.parametrize("command", [

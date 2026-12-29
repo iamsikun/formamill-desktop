@@ -1,8 +1,7 @@
 """Proposal states (section 5), Qt-free. Every proposal, whatever its source, is in exactly one state, and the card
 offers only that state's actions. The card never claims more than the kernel computed.
 
-Inputs are plain facts: the service's ``status`` and ``consequences``, the operation receipt, and what the
-desktop knows (working, needs a detail). ``card()`` returns what the review card shows.
+Inputs are plain facts: the service's ``status`` and ``consequences`` and the operation receipt. ``card()`` returns what the review card shows.
 """
 from __future__ import annotations
 
@@ -11,11 +10,9 @@ import time
 
 from .strings import S, add, text
 
-STATES = ("working", "needs_detail", "ready", "cant_apply", "out_of_date", "approved_waiting", "applied",
+STATES = ("ready", "cant_apply", "out_of_date", "approved_waiting", "applied",
           "applied_not_saved", "unknown")
 add({
-    "prop.tag.working": ("Working", "处理中", "處理中"),
-    "prop.tag.needs_detail": ("Needs a detail", "需要补充", "需要補充"),
     "prop.tag.ready": ("Ready to review", "待审阅", "待審閱"),
     "prop.tag.waiting_for_you": ("Waiting for you", "等待您确认", "等待您確認"),
     "prop.tag.cant_apply": ("Can't apply", "无法应用", "無法套用"),
@@ -24,18 +21,13 @@ add({
     "prop.tag.applied": ("Applied", "已应用", "已套用"),
     "prop.tag.applied_not_saved": ("Applied · not saved", "已应用 · 未保存", "已套用 · 未儲存"),
     "prop.tag.unknown": ("Result unknown", "结果未知", "結果未知"),
-    "prop.src.assistant": ("Assistant · {where}", "助手 · {where}", "助手 · {where}"),
     "prop.src.fix": ("Fix", "修复", "修復"),
     "prop.src.client": ("{client}", "{client}", "{client}"),
     "prop.based_on": ("based on rev {rev}", "基于修订 {rev}", "基於修訂 {rev}"),
-    "prop.working.body": ("The request is pinned to rev {rev} and {selection}; changing the selection now does not retarget it.",
-                          "请求已固定在修订 {rev} 和 {selection}；现在更改选择不会改变目标。",
-                          "請求已固定在修訂 {rev} 和 {selection}；現在更改選取不會改變目標。"),
-    "prop.nothing_selected": ("no selection", "未选择对象", "未選取物件"),
     "prop.envelope": ("Envelope preview", "外形预览", "外形預覽"),
-    "prop.effect.boards": ("{changed} boards resized, {added} added, {removed} removed",
-                           "{changed} 块板件改尺寸，新增 {added}，删除 {removed}",
-                           "{changed} 塊板件改尺寸，新增 {added}，刪除 {removed}"),
+    "prop.effect.boards": ("{changed} boards changed, {added} added, {removed} removed",
+                           "{changed} 块板件有改动，新增 {added}，删除 {removed}",
+                           "{changed} 塊板件有改動，新增 {added}，刪除 {removed}"),
     "prop.effect.sheets": ("sheets {before} → {after}", "原板 {before} → {after}", "原板 {before} → {after}"),
     "prop.effect.quote": ("quote {currency} {before} → {after}", "报价 {currency} {before} → {after}", "報價 {currency} {before} → {after}"),
     "prop.effect.issues": ("{added} new issues, {resolved} resolved", "新增问题 {added}，解决 {resolved}", "新增問題 {added}，解決 {resolved}"),
@@ -64,24 +56,22 @@ add({
     "prop.unknown.body": ("FormaMill lost track while applying. It will not retry on its own. Check History before asking again, so the change is not made twice.",
                           "FormaMill 在应用时失去跟踪，不会自动重试。再次请求前请先查看历史，以免重复修改。",
                           "FormaMill 在套用時失去追蹤，不會自動重試。再次請求前請先查看歷史，以免重複修改。"),
-    "act.cancel": ("Cancel", "取消", "取消"), "act.apply": ("Apply", "应用", "套用"),
+    "act.apply": ("Apply", "应用", "套用"),
     "act.approve_for": ("Approve for {client}", "批准给 {client}", "核准給 {client}"),
     "act.edit_values": ("Edit values", "修改数值", "修改數值"), "act.discard": ("Discard", "放弃", "放棄"),
     "act.decline": ("Decline", "拒绝", "拒絕"), "act.show_it": ("Show it", "定位", "定位"),
     "act.reevaluate": ("Re-evaluate on rev {rev}", "在修订 {rev} 上重新评估", "在修訂 {rev} 上重新評估"),
     "act.withdraw": ("Withdraw approval", "撤回批准", "撤回核准"), "act.undo": ("Undo", "撤销", "復原"),
     "act.save_again": ("Save again", "重新保存", "重新儲存"), "act.save_as": ("Save As…", "另存为…", "另存為…"),
-    "act.history": ("Open History", "打开历史", "開啟歷史"), "act.choose": ("Choose", "选择", "選擇"),
-    "act.edit_request": ("Edit the request", "修改请求", "修改請求"),
+    "act.history": ("Open History", "打开历史", "開啟歷史"),
     "prop.footer": ("Based on rev {rev} · envelope preview · applies as one undoable step",
                     "基于修订 {rev} · 外形预览 · 作为一步可撤销操作应用", "基於修訂 {rev} · 外形預覽 · 作為一步可復原操作套用"),
     "prop.high_risk": ("Changes the manufacturing scope: Apply asks for a second confirmation. Accepting it is not a factory approval.",
                        "将更改制造范围：应用时需要再次确认。接受并不等于工厂批准。", "將更改製造範圍：套用時需要再次確認。接受並不等於工廠核准。"),
 })
-TONE = {"working": "n", "needs_detail": "w", "ready": "p", "cant_apply": "e", "out_of_date": "w",
+TONE = {"ready": "p", "cant_apply": "e", "out_of_date": "w",
         "approved_waiting": "n", "applied": "ok", "applied_not_saved": "w", "unknown": "e"}
 ACTIONS = {
-    "working": ["cancel"], "needs_detail": ["choose", "edit_request"],
     "ready": ["apply", "edit_values", "discard"], "cant_apply": ["show_it", "edit_values", "discard"],
     "out_of_date": ["reevaluate", "discard"], "approved_waiting": ["withdraw"], "applied": ["undo"],
     "applied_not_saved": ["save_again", "save_as", "undo"], "unknown": ["history"],
@@ -91,15 +81,10 @@ ACTIONS = {
 @dataclass
 class Record:
     """What the desktop tracks about one request or proposal."""
-    source: str                        # "assistant", "fix" or "client"
+    source: str                        # "fix" or "client"
     owner: str = "desktop"
     client: str | None = None          # display name of an external client
-    where: str = "local model"         # where an assistant request went
     pinned_revision: str | None = None
-    pinned_selection: tuple = ()
-    phase: str | None = None           # while working: what it is doing
-    question: str | None = None
-    choices: tuple = ()
     proposal: dict | None = None       # the service's public proposal
     action: tuple | None = None        # revision-bound external action, with no editing proposal
     summary: str | None = None
@@ -118,10 +103,6 @@ def state(record, status=None):
             if record.save_failure or record.receipt.get("autosave") == "failed":
                 return "applied_not_saved"
             return "applied"
-    if record.question:
-        return "needs_detail"
-    if record.proposal is None and not record.action:
-        return "working"
     s = (status or {}).get("state", "ready")
     if s == "expired":
         return "out_of_date"
@@ -135,15 +116,10 @@ def card(record, status=None, consequences=None, lang="en"):
     external = record.source == "client"
     client = record.client or "client"
     src = (text("prop.src.client", lang, client=client) if external else
-           text("prop.src.fix", lang) if record.source == "fix" else text("prop.src.assistant", lang, where=record.where))
+           text("prop.src.fix", lang))
     tag_key = "waiting_for_you" if (external and st == "ready") else st
     body, effects = "", []
-    if st == "working":
-        selection = ", ".join(record.pinned_selection) or text("prop.nothing_selected", lang)
-        body = text("prop.working.body", lang, rev=rev, selection=selection)
-    elif st == "needs_detail":
-        body = record.question
-    elif st in ("ready", "approved_waiting") or st == "cant_apply":
+    if st in ("ready", "approved_waiting") or st == "cant_apply":
         effects = effect_lines(consequences, lang)
         body = text("prop.approved.body", lang) if st == "approved_waiting" else (
             text("prop.external.body", lang, client=client) if external else "")
@@ -175,8 +151,6 @@ def card(record, status=None, consequences=None, lang="en"):
         elif key == "reevaluate":
             now = ((status or {}).get("current_revision") or "")[:6]
             actions.append((key, text("act.reevaluate", lang, rev=now or "?")))
-        elif key == "choose":
-            actions.extend(("choose", choice) for choice in record.choices)
         else:
             actions.append((key, text(f"act.{key}", lang)))
     return {"state": st, "tag": text(f"prop.tag.{tag_key}", lang), "tone": TONE[st], "source": src,
@@ -214,24 +188,29 @@ FIELD_NAMES = {"width": ("width", "宽度", "寬度"), "depth": ("depth", "深�
                "gap": ("gap", "门缝", "門縫"), "doors": ("doors", "门", "門"), "drawers": ("drawers", "抽屉", "抽屜"),
                "material": ("body material", "柜体材质", "櫃體材質"), "front_material": ("front material", "门板材质", "門板材質"),
                "grain": ("grain", "纹理", "紋理"), "origin": ("position", "位置", "位置"), "turn": ("rotation", "旋转", "旋轉"),
-               "mirror": ("mirrored", "镜像", "鏡像"), "manufacturing_scope": ("cut list", "拆单范围", "拆單範圍")}
+               "mirror": ("mirrored", "镜像", "鏡像"), "arm": ("corner leg depth", "转角进深", "轉角進深"),
+               "blind": ("blind width", "盲区宽度", "盲區寬度"), "z": ("rail height", "挂杆高度", "掛桿高度"), "manufacturing_scope": ("cut list", "拆单范围", "拆單範圍")}
 add({f"field.{k}": v for k, v in FIELD_NAMES.items()})
 
 
 def summarize(proposal, lang="en"):
     """A one-line summary from the field diff: ``center width 1000 → 1100``."""
     from .units import format_length
+    from .production import KEYS, summary_parts as production_parts
     from .visuals import summary_parts
     fields = proposal["change"]["fields"]
     parts, visual = summary_parts(fields, lang)
+    made, production = production_parts(fields, lang)
+    parts, visual = parts + made, visual + production
     parts, extra = parts[:4], max(0, len(parts) - 4)
     rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models", "materials", "staging", "limits") and "fittings" not in row["field"]]
+    rest = [row for row in rest if row["field"][0] not in KEYS]
     shown = 0
     for row in rest[:4]:
         path = row["field"]
         before, after = row["before"], row["after"]
         if isinstance(before, int) and isinstance(after, int) and path[-1] in (
-                "width", "depth", "height", "thickness", "back", "toe", "gap") or "shelves" in path:
+                "width", "depth", "height", "thickness", "back", "toe", "gap", "arm", "blind", "z") or {"shelves", "dividers"} & set(path):
             before, after = format_length(before) if isinstance(before, int) else before, format_length(after) if isinstance(after, int) else after
         if isinstance(before, (dict, list)) or isinstance(after, (dict, list)):
             continue
@@ -250,6 +229,7 @@ add({
                     "绘制最多 {n} 张小图来检查方案。图片留在本机，不改动工程。保存、导出和修改仍需逐次批准。",
                     "繪製最多 {n} 張小圖來檢查方案。圖片留在本機，不改動工程。儲存、匯出和修改仍需逐次核准。"),
     "status.drafts": ("{n} drafts left · Stop", "草图余 {n} 张 · 停止", "草圖餘 {n} 張 · 停止"),
+    "action.create_project": ("Create a new project: {label}", "新建工程：{label}", "新建工程：{label}"),
     "action.save": ("Save the project", "保存工程", "儲存工程"),
     "action.undo": ("Undo the last edit", "撤销最近编辑", "復原最近編輯"),
     "action.redo": ("Redo the last edit", "重做最近编辑", "重做最近編輯"),
@@ -260,11 +240,8 @@ add({
                     "来自{source}。应用前可修改任何数值；每次修改都会重新检查。", "來自{source}。套用前可修改任何數值；每次修改都會重新檢查。"),
     "pending.was": ("was {value}", "原为 {value}", "原為 {value}"),
     "pending.why": ("Why these cabinets", "为何选择这些柜体", "為何選擇這些櫃體"),
-    "assist.model_settings": ("Model settings…", "模型设置…", "模型設定…"),
     "assist.connect": ("Connect an AI client…", "连接 AI 客户端…", "連線 AI 用戶端…"),
     "assist.disconnect": ("Disconnect clients", "断开客户端", "中斷用戶端"),
-    "assist.busy": ("Wait for the current request or cancel it.", "请等待当前请求，或先取消。", "請等待目前請求，或先取消。"),
-    "assist.reading": ("Reading {n} cabinets", "正在读取 {n} 个柜体", "正在讀取 {n} 個櫃體"),
     "assist.no_change": ("No change", "无修改", "無修改"),
     "assist.autosave_failed": ("autosave failed", "自动保存失败", "自動儲存失敗"),
     "assist.approved_for": ("Approved for {client}", "已批准给 {client}", "已核准給 {client}"),
@@ -272,30 +249,4 @@ add({
     "assist.after": ("After", "修改后", "修改後"),
     "assist.before": ("Before", "修改前", "修改前"),
     "assist.hold": ("Hold \\ to compare", "按住 \\ 对比", "按住 \\ 對比"),
-    "choice.this_one": ("Only this one", "只改这一个", "只改這一個"),
-    "choice.all_linked": ("All linked cabinets", "所有联动柜体", "所有聯動櫃體"),
-    "choice.unit": ("{n} {unit}", "{n} {unit}", "{n} {unit}"),
 })
-_UNIT_ZH = {"mm": "毫米", "cm": "厘米", "in": "英寸"}
-
-
-def clarify_choices(question, turns, lang="en"):
-    """Turn a clarification into choice buttons: (button label, text appended to the request).
-
-    The appended texts are phrased so the kernel's own scope and unit rules read them (``screen_request``,
-    ``require_units``): nothing is guessed, the person picks."""
-    q = (question or "").casefold()
-    if "linked" in q or "联动" in q or "聯動" in q:
-        # Each answer is a request of its own (an edit verb plus the scope), so the kernel's request screen reads it
-        # as an edit and its scope rules pick the scope.
-        return [(text("choice.this_one", lang), "only change this one" if lang == "en" else "只改这一个"),
-                (text("choice.all_linked", lang), "change all linked copies" if lang == "en" else "所有联动都改")]
-    if "unit" in q or "单位" in q or "單位" in q:
-        import re
-        last = (turns or [""])[-1]
-        numbers = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)(?!\s*(?:mm|cm|in|毫米|厘米|公分|英寸|[\d.]))", last)
-        if numbers:
-            n = numbers[-1]
-            return [(text("choice.unit", lang, n=n, unit=u if lang == "en" else _UNIT_ZH[u]), f"{n} {u}")
-                    for u in ("mm", "cm", "in")]
-    return []

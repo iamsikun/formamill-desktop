@@ -1,5 +1,4 @@
-"""⌘K / Ctrl+K: one box for commands, objects and asking (canvas screen 3). A command always ranks first and Enter on
-a command never sends anything to a model."""
+"""⌘K / Ctrl+K: one box for commands and objects. A sentence can be copied for the user's own AI client."""
 from __future__ import annotations
 
 import time
@@ -9,8 +8,6 @@ from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
 from ...desktop_locale import language_code, ui_text
 from .. import palette as model
-from ..outliner import runs
-from ..state import assistant_state
 from . import theme
 from .widgets import key_hint, label
 
@@ -35,26 +32,19 @@ class Palette(Qt.QDialog):
         self.input.textChanged.connect(self._search)
         self.input.installEventFilter(self)
         layout.addWidget(self.input)
-        self.chips_row = Qt.QHBoxLayout()
-        self.chips_row.setContentsMargins(14, 8, 14, 0)
-        self.chips_row.setSpacing(6)
-        layout.addLayout(self.chips_row)
         self.list = Qt.QListWidget(objectName="FMPaletteList")
         self.list.itemActivated.connect(self._run)
         self.list.setUniformItemSizes(False)
         layout.addWidget(self.list, 1)
-        # The destination (where an ask goes) and the key hints each get a line: side by side they collide.
         foot = Qt.QVBoxLayout()
         foot.setContentsMargins(14, 6, 14, 8)
         foot.setSpacing(2)
-        self.destination = label("", "hint", wrap=True)
-        self.destination.setObjectName("FMPaletteDestination")
+        self.about = label("", "hint", wrap=True)
+        self.about.setObjectName("FMPaletteAbout")
         self.keys = label("", "hint", wrap=True)
-        foot.addWidget(self.destination)
+        foot.addWidget(self.about)
         foot.addWidget(self.keys)
         layout.addLayout(foot)
-        self.chips = []
-        self.removed = set()
         self.rows = []
         self.last_open_ms = None
         self.resize(520, 420)
@@ -141,58 +131,25 @@ class Palette(Qt.QDialog):
     extra_handlers = []
 
     # ------------------------------------------------------------------ open and search
-    def open(self, *, ask=False, text=""):
+    def open(self, *, text=""):
         started = time.perf_counter()
-        self.removed = set()
         self.input.setPlaceholderText(ui_text("pal.placeholder"))
         self.keys.setText(ui_text("pal.foot"))
         geometry = self.shell.window.geometry()
         self.move(geometry.x() + (geometry.width() - self.width()) // 2, geometry.y() + 72)
         self.input.setText(text)
-        self._chips()
         self._search(text)
         self.show()
         self.raise_()
         self.activateWindow()
         self.input.setFocus()
         self.last_open_ms = (time.perf_counter() - started) * 1000
-        if ask and text:
-            self.list.setCurrentRow(next((i for i, r in enumerate(self.rows) if r["kind"] == "ask"), 0))
-
-    def _chips(self):
-        from .widgets import clear
-        clear(self.chips_row)
-        ctx = self.shell.context
-        p = ctx.project()
-        if p is None:
-            self.chips = []
-            return
-        sel = ctx.selection()["instances"]
-        run_label = None
-        if sel:
-            for run in runs(p):
-                if sel[0] in run["members"]:
-                    from ..outliner import tree
-                    labels = [g["label"] for g in tree(p, ctx.compiled(), language_code())["groups"]]
-                    run_label = labels[runs(p).index(run)]
-        self.chips = model.context_chips(sel, run_label, ctx.revision(), language_code())
-        for key, text_value in self.chips:
-            if key in self.removed:
-                continue
-            chip = Qt.QToolButton(objectName="FMIconButton")
-            chip.setText(text_value + "  ×")
-            chip.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
-            chip.setAccessibleName(ui_text("chip.remove", what=text_value))
-            chip.clicked.connect(lambda _=False, k=key: (self.removed.add(k), self._chips()))
-            self.chips_row.addWidget(chip)
-        self.chips_row.addStretch(1)
 
     def _search(self, query):
         ctx = self.shell.context
         p = ctx.project()
-        kind, provider = assistant_state(self.shell._assistant_config())
         self.rows = model.search(query, self.commands(), p, ctx.compiled() if p else None, language_code(),
-                                 assistant=kind if p is not None else "off", provider=provider)
+                                 clients=self.shell.connected_clients())
         self.list.clear()
         group = None
         for row in self.rows:
@@ -205,15 +162,15 @@ class Palette(Qt.QDialog):
                 self.list.addItem(header)
             item = Qt.QListWidgetItem(row["label"] + (f"    {row['hint']}" if row["hint"] else ""))
             item.setData(ROLE, row)
-            icon = {"ask": ("ask", "prop_ink"), "setup": ("settings", "text2"), "cabinet": ("cabinet", "text2"),
+            icon = {"copy": ("ask", "prop_ink"), "connect": ("settings", "text2"), "cabinet": ("cabinet", "text2"),
                     "board": ("board", "text2")}.get(row["kind"], ("search", "text3"))
             item.setIcon(theme.icon(icon[0], icon[1], 16))
-            if row["kind"] == "ask":
+            if row["kind"] == "copy":
                 item.setForeground(theme.color("prop_ink"))
             self.list.addItem(item)
         first = next((i for i in range(self.list.count()) if self.list.item(i).data(ROLE)), -1)
         self.list.setCurrentRow(first)
-        self.destination.setText(model.destination(kind, provider, language_code()) + " · " + ui_text("pal.approval"))
+        self.about.setText(ui_text("pal.clients"))
         n = len(self.commands())
         self.keys.setText(ui_text("pal.foot") + "  ·  " + ui_text("pal.count", n=n))
 
@@ -233,12 +190,6 @@ class Palette(Qt.QDialog):
                 item = self.list.currentItem()
                 if item is not None:
                     self._run(item)
-                return True
-            if key == QtCore.Qt.Key_Tab:
-                ask = next((self.list.item(i) for i in range(self.list.count())
-                            if (self.list.item(i).data(ROLE) or {}).get("kind") in ("ask", "setup")), None)
-                if ask is not None:
-                    self._run(ask)
                 return True
             if key == QtCore.Qt.Key_Escape:
                 self.hide()
@@ -261,9 +212,8 @@ class Palette(Qt.QDialog):
             self.shell.set_stage("design")
             self.shell.context.enter(iid)
             self.shell.context.select([], boards=[row["id"]])
-        elif kind == "setup":
-            self.shell.guard(self.shell.assistant_settings)
-        elif kind == "ask":
-            chips = [k for k, _ in self.chips if k not in self.removed]
-            text_value = self.input.text()
-            self.shell.guard(lambda: self.shell.assistant.ask(text_value, chips=chips))
+        elif kind == "connect":
+            self.shell.guard(self.shell.client_settings)
+        elif kind == "copy":
+            words = self.input.text()
+            self.shell.guard(lambda: self.shell.copy_request(words))

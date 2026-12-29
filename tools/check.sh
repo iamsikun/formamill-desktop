@@ -2,7 +2,6 @@
 set -euo pipefail
 uv sync --frozen --extra mcp
 uv run --frozen --extra mcp pytest -q
-shasum -a 256 -c fixtures/synthetic/ai-suite.sha256
 if [ -f fixtures/private/zone_manifest.json ] && [ -f fixtures/zone_manifest.sha256 ]; then
     shasum -a 256 -c fixtures/zone_manifest.sha256
     if [ -f fixtures/private/source/source-manifest.json ]; then

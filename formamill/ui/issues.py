@@ -19,11 +19,18 @@ KIND_OF = {
     "MACHINING_UNDEFINED": "missing", "MISSING_OPERATION_SOURCE": "missing", "MANUFACTURING_SCOPE_UNCONFIRMED": "missing",
     "HARDWARE_MODEL_UNCONFIRMED": "missing", "PURCHASED_ITEM_UNCONFIRMED": "missing", "PLUMBING_CLEARANCE_MISSING": "missing",
     "DRAWER_TRAVEL_UNCONFIRMED": "missing", "HINGE_PLATE_TARGET_MISSING": "missing",
+    "SLIDE_LENGTH_UNAVAILABLE": "missing", "WALL_FIT_WIDTH": "invalid", "WALL_FIT_DEPTH": "invalid",
+    "WALL_FIT_HEIGHT": "invalid", "WALL_OPENING_BLOCKED": "invalid",
     "THICKNESS_ASSUMED": "assumed", "DOOR_SWING_CLEARANCE": "assumed", "DRAWER_OPEN_CLEARANCE": "assumed",
     "REFERENCE_RULES_AND_MACHINE_UNAPPROVED": "evidence",
 }
 # code: (English, Simplified, Traditional). The Simplified labels are workbench.ISSUES, so both stay in step.
 LABELS = {
+    "SLIDE_LENGTH_UNAVAILABLE": ("No listed slide length fits this depth", "所选滑轨没有适合此深度的长度", "所選滑軌沒有適合此深度的長度"),
+    "WALL_FIT_WIDTH": ("Cabinets are wider than the wall", "柜体总宽超过墙面", "櫃體總寬超過牆面"),
+    "WALL_FIT_DEPTH": ("Cabinets are deeper than the room", "柜体进深超过房间", "櫃體進深超過房間"),
+    "WALL_FIT_HEIGHT": ("Cabinet is taller than the ceiling", "柜体高于天花", "櫃體高於天花"),
+    "WALL_OPENING_BLOCKED": ("Cabinet covers a door or window", "柜体遮挡门窗", "櫃體遮擋門窗"),
     "HARDWARE_MODEL_UNCONFIRMED": ("Hardware model unconfirmed", "五金型号待确认", "五金型號待確認"),
     "PLUMBING_CLEARANCE_MISSING": ("Plumbing clearance missing", "缺少管线避让", "缺少管線避讓"),
     "DOOR_SWING_CLEARANCE": ("Door swing clearance to check", "门板开启空间待检查", "門板開啓空間待檢查"),
@@ -92,7 +99,7 @@ add({
     "check.no_fix": ("No one-click fix: it needs the shop's rules (W3). Open the editor to set it.",
                      "暂无一键修复：需要工厂规则（W3）。请打开编辑器设置。", "暫無一鍵修復：需要工廠規則（W3）。請開啟編輯器設定。"),
     "check.fix": ("Review the fix…", "审阅修复…", "審閱修復…"),
-    "check.ask": ("Ask the assistant about this", "就此询问助手", "就此詢問助手"),
+    "check.ask": ("Copy for your AI client", "复制给 AI 客户端", "複製給 AI 用戶端"),
     "check.empty": ("No issues.", "没有问题。", "沒有問題。"),
     "check.select": ("Select an issue to see where it is and what to do.", "选择一个问题，查看位置和处理方法。",
                      "選擇一個問題，查看位置和處理方法。"),

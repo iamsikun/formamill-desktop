@@ -2,6 +2,7 @@
 JSON facts about what is shown. Runs inside the engine (imported by ui_matrix.FCMacro)."""
 import re
 import tempfile
+import time
 from pathlib import Path
 
 import FreeCAD as App
@@ -225,7 +226,7 @@ def common_facts(shell, code):
         "top_revision_tooltip": shell.top.revision.toolTip(),
         "stages": [b.text() for b in shell.top.stage_buttons.values()],
         "status": [shell.status.hint.text(), shell.status.units.text(), shell.status.issues.text(),
-                   shell.status.trust.text(), shell.status.assistant.text()],
+                   shell.status.trust.text(), shell.status.clients.text()],
         "fm_left_visible": shell.left.isVisible(), "fm_right_visible": shell.right.isVisible(),
         "stock_docks_visible": sorted(d.objectName() for d in w.findChildren(Qt.QDockWidget)
                                       if d.isVisible() and not d.objectName().startswith("FM")),
@@ -826,22 +827,6 @@ def nav_presets(ctx):
 
 
 # ------------------------------------------------------------------ UI4 screens
-def model_config(ctx, endpoint="http://127.0.0.1:9/v1/chat/completions"):
-    """Save a local-model configuration in the isolated preferences (no model runs on this Mac; built-in plans answer
-    the simple requests, and a request needing the model reaches the hanging test endpoint below)."""
-    import json as _json, os as _os
-    path = Path(_os.environ["FORMAMILL_PREFERENCES_DIR"]) / "model.json"
-    path.write_text(_json.dumps({"kind": "compatible", "endpoint": endpoint, "model": "formamill-qwen3", "mode": "json",
-                                 "stream": False, "allow_lan": False}))
-    ctx.shell.refresh()
-
-
-def no_model_config(ctx):
-    import os as _os
-    (Path(_os.environ["FORMAMILL_PREFERENCES_DIR"]) / "model.json").unlink(missing_ok=True)
-    ctx.shell.refresh()
-
-
 def wait_for(predicate, seconds=20):
     import time as _t
     end = _t.time() + seconds
@@ -876,7 +861,6 @@ def card_facts(ctx):
 def palette_commands(ctx):
     ctx.ensure()
     reset_assistant(ctx)
-    no_model_config(ctx)
     ctx.shell.palette.open()
     ctx.shell.palette.input.setText("save")
     Qt.QApplication.processEvents()
@@ -884,7 +868,7 @@ def palette_commands(ctx):
 
 def palette_check(ctx):
     pal = ctx.shell.palette
-    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:8], "destination": pal.destination.text(),
+    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:8], "about": pal.about.text(),
              "open_ms": pal.last_open_ms}
     return facts
 
@@ -892,7 +876,6 @@ def palette_check(ctx):
 def palette_ask(ctx):
     ctx.ensure()
     reset_assistant(ctx)
-    model_config(ctx)
     ctx.shell.context.select(["center"])
     ctx.shell.palette.open()
     ctx.shell.palette.input.setText("make the selected cabinet 5 cm wider")
@@ -901,54 +884,35 @@ def palette_ask(ctx):
 
 def palette_ask_check(ctx):
     pal = ctx.shell.palette
-    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:4], "chips": pal.chips,
-             "destination": pal.destination.text()}
+    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:4], "about": pal.about.text()}
     pal.hide()
     return facts
 
 
-def _ask(ctx, text_value, fixture="SYN_F01", select=("right",)):
-    ctx.ensure(fixture)
+def _fix(ctx, target="right", value=5):
+    """A desktop proposal, as a one-click fix opens it."""
+    ctx.ensure()
     reset_assistant(ctx)
-    model_config(ctx)
-    ctx.shell.context.select(list(select))
+    ctx.shell.context.select([target])
     Qt.QApplication.processEvents()
-    ctx.shell.assistant.ask(text_value)
-    wait_for(lambda: ctx.shell.assistant.task is None)
+    ctx.shell.assistant.add_fix([{"action": "AdjustDimension", "target": target, "field": "width", "value": value, "unit": "cm"}])
     ctx.shell.refresh()
 
 
 def proposal_ready(ctx):
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
 
 
 def proposal_check(ctx):
     return card_facts(ctx)
 
 
-def needs_detail(ctx):
-    _ask(ctx, "make the selected cabinet 5 cm wider", "SYN_LINKED", ("left",))
-
-
-def needs_detail_check(ctx):
-    facts = card_facts(ctx)
-    choices = ctx.shell.assistant.current.choices
-    facts["choices"] = [c[0] for c in choices]
-    # Choosing "Only this one" resends the request with the scope; the result is a proposal for one copy.
-    ctx.shell.assistant.act("choose", choices[0])
-    wait_for(lambda: ctx.shell.assistant.task is None)
-    after = card_facts(ctx)
-    facts["after_choice"] = {"state": after["state"], "commands": ctx.shell.assistant.current.proposal["commands"]}
-    reset_assistant(ctx)
-    return facts
-
-
 def cant_apply(ctx):
-    _ask(ctx, "make the selected cabinet 50 cm wider", select=("center",))
+    _fix(ctx, "center", 50)
 
 
 def out_of_date(ctx):
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
     rec = ctx.shell.assistant.current
     ctx.shell.apply_commands([{"action": "SetDimension", "target": "left", "field": "depth", "value": 500, "unit": "mm"}],
                              "Edit FormaMill module")
@@ -964,7 +928,7 @@ def out_of_date_check(ctx):
 
 
 def applied(ctx):
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
     doc = ctx.shell.context.doc()
     ctx.before_undo = doc.UndoCount
     ctx.shell.assistant.act("apply")
@@ -992,7 +956,7 @@ def applied_not_saved(ctx):
     ctx.shell.saver.save("as")
     target.chmod(0o444)
     folder.chmod(0o555)                                  # autosave into this file now fails
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
     ctx.shell.assistant.act("apply")
     ctx.shell.assistant.changed.emit()
     ctx.cleanup = (folder, target)
@@ -1015,7 +979,7 @@ def applied_not_saved_check(ctx):
 def result_unknown(ctx):
     """Fault injection: the native apply raises after the journal recorded the intent, as when FormaMill loses track
     mid-apply. The service must report an unknown result and never replay it."""
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
     host = ctx.shell.assistant.service.host
     original = host.apply
 
@@ -1039,34 +1003,6 @@ def result_unknown_check(ctx):
     return facts
 
 
-def working(ctx):
-    """A request the built-in plans do not handle goes to the configured endpoint; a local test server accepts the
-    connection and never answers, so the request stays Working until it is canceled."""
-    import socket, threading
-    if not getattr(ctx, "hang", None):
-        server = socket.socket()
-        server.bind(("127.0.0.1", 0))
-        server.listen(8)
-        ctx.hang = server
-        ctx.hang_conns = []
-        threading.Thread(target=lambda: [ctx.hang_conns.append(server.accept()) for _ in range(64)], daemon=True).start()
-    port = ctx.hang.getsockname()[1]
-    ctx.ensure()
-    reset_assistant(ctx)
-    model_config(ctx, f"http://127.0.0.1:{port}/v1/chat/completions")
-    ctx.shell.context.select(["center"])
-    ctx.shell.assistant.ask("Put a 600 mm wall cabinet above the centre one, matching its width")
-    wait_for(lambda: False, 1.5)
-
-
-def working_check(ctx):
-    facts = card_facts(ctx)
-    ctx.shell.assistant.act("cancel")
-    facts["after_cancel"] = ctx.shell.assistant.current is None
-    model_config(ctx)
-    return facts
-
-
 def external(ctx):
     """An external client (paired through the dock, calling the service exactly as the MCP bridge does) previews a
     change; FormaMill shows it for approval and never applies it itself."""
@@ -1082,6 +1018,139 @@ def external(ctx):
                                                               "field": "depth", "value": 500, "unit": "mm"}]}, owner)
     ctx.client = (owner, result["data"])
     ctx.shell.refresh()
+
+
+def _everyday(ctx, iid, commands):
+    """Build one cabinet through the command kernel on a fresh sample and select it."""
+    from formamill.agent_commands import build_candidate
+    ctx.ensure()
+    _left_tab(ctx, "tab.library")
+    actions = ctx.shell.actions
+    doc, p = actions._active()
+    updated, _, _ = build_candidate(p, commands)
+    actions._apply(doc, updated, "Probe cabinet")
+    ctx.shell.context.select([iid])
+    Gui.SendMsgToActiveView("ViewFit")
+    Qt.QApplication.processEvents()
+    _inspector(ctx)
+
+
+def _everyday_check(ctx):
+    from formamill.freecad_host import verify_geometry
+    compiled = verify_geometry(ctx.shell.context.doc())
+    names = sorted(w.objectName() for w in ctx.shell.inspector.findChildren(Qt.QWidget)
+                   if w.objectName().startswith(("FMAdd", "FMShelfBay", "FMRailBay", "FMHardware", "FMCorner", "FMDrawerCount")))
+    ctx.shell.history("undo")
+    return {"controls": names, "shaped": sum("outline" in r for r in compiled["parts"]),
+            "clashes": [i for i in compiled["issues"] if i["code"] == "DRAFT_INTERFERENCE"]}
+
+
+def everyday_wardrobe(ctx):
+    on = {"target": "T-9", "unit": "mm"}
+    _everyday(ctx, "T-9", [
+        {"action": "Insert", "id": "T-9", "family": "wardrobe", "width": 1200, "depth": 580, "height": 2100, "unit": "mm",
+         "position": [4000, 0, 0]},
+        {"action": "SetFront", "target": "T-9", "front": "mixed", "count": 2, "drawers": 2, "drawer_height": 400,
+         "drawers_at": "bottom", "unit": "mm"},
+        {"action": "SetDivider", "divider": "d1", "value": 500, **on}, {"action": "AddShelf", "shelf": "s1", "value": 1000, "bay": 1, **on},
+        {"action": "SetRail", "rail": "r1", "value": 1900, "bay": 2, **on},
+        {"action": "SetMaterial", "target": "T-9", "surface": "front", "material": "EGGER_H3303_ST10_18"},
+        {"action": "SetHardware", "target": "T-9", "kind": "slide-pairs", "model": "BLUM_563H"}])
+
+
+def everyday_corner(ctx):
+    from formamill.ui.library import insert_commands
+    _everyday(ctx, "C-9", insert_commands(ctx.shell.actions._active()[1] if ctx.ensure() else {}, "corner", "C-9"))
+
+
+def everyday_buttons(ctx):
+    """Every new control works through a click: divider, rail, both fronts, and a blind corner from the Library."""
+    everyday_wardrobe(ctx)
+    doc, p = ctx.shell.actions._active()
+    before = p["definitions"]["T-9"]
+    for name in ("FMAddDivider", "FMAddRail"):
+        next(w for w in ctx.shell.inspector.findChildren(Qt.QAbstractButton) if w.objectName() == name).click()
+        Qt.QApplication.processEvents()
+        _inspector(ctx)
+    after = ctx.shell.actions._active()[1]["definitions"]["T-9"]
+    ctx.everyday = {"dividers": [len(before["dividers"]), len(after["dividers"])], "rails": [len(before["rails"]), len(after["rails"])]}
+    ctx.everyday["blind"] = ctx.shell.actions.insert_family("corner-blind")
+    Qt.QApplication.processEvents()
+    _inspector(ctx)
+
+
+def everyday_buttons_check(ctx):
+    from formamill.freecad_host import verify_geometry
+    verify_geometry(ctx.shell.context.doc())
+    for _ in range(4):
+        ctx.shell.history("undo")
+    return ctx.everyday
+
+
+def room_fit(ctx):
+    """The room is set from the project panel; a wall that is too short is reported in Check."""
+    ctx.ensure()
+    Gui.Selection.clearSelection()
+    _inspector(ctx)
+    next(w for w in ctx.shell.inspector.findChildren(Qt.QAbstractButton) if w.objectName() == "FMAddRoom").click()
+    Qt.QApplication.processEvents()
+    _inspector(ctx)
+    type_into(field(ctx, "FMRoom_width"), "2500")
+    Qt.QApplication.processEvents()
+    _inspector(ctx)
+    ctx.shell.inspector.ensureWidgetVisible(field(ctx, "FMRoom_width"))
+
+
+def room_fit_check(ctx):
+    from formamill.freecad_host import verify_geometry
+    codes = [i["code"] for i in verify_geometry(ctx.shell.context.doc())["issues"] if i["code"].startswith("WALL")]
+    ctx.shell.history("undo")
+    ctx.shell.history("undo")
+    return {"codes": codes, "room_after_undo": "staging" in ctx.shell.context.project()}
+
+
+def client_project(ctx):
+    """A paired client asks for a new project; the request waits for a person, then works on the same connection."""
+    doc = ctx.ensure()
+    reset_assistant(ctx)
+    dock = ctx.shell.actions.assistant_dock
+    owner = dock.pair(Path(tempfile.mkdtemp()) / "pairing.json")
+    dock.client_names = {owner: "Claude Code"}
+    args = {"label": "Guest room wardrobe", "template": "blank"}
+    first = dock.service.invoke("create_project", args, owner)
+    ctx.client = owner, args, first["error"]["code"], doc.Name
+    ctx.shell.refresh()
+
+
+def client_project_check(ctx):
+    owner, args, code, name = ctx.client
+    dock, a = ctx.shell.actions.assistant_dock, ctx.shell.assistant
+    facts = {"first": code, "card": card_facts(ctx)}
+    a.act("approve")
+    made = dock.service.invoke("create_project", args, owner)
+    facts["created"] = made["data"]["label"] if made["ok"] else made["error"]
+    a._poll()
+    binding = {k: made["data"][k] for k in ("document", "project", "revision", "sequence")}
+    batch = [{"action": "Insert", "id": f"B-{n}", "family": "base", "width": 600, "depth": 560, "height": 720, "unit": "mm",
+              "position": [600 * n, 0, 0]} for n in range(40)]
+    started = time.monotonic()
+    preview = dock.service.invoke("preview", {**binding, "commands": batch}, owner)
+    facts["preview"] = preview["data"]["can_apply"] if preview["ok"] else preview["error"]
+    facts["preview_seconds"] = round(time.monotonic() - started, 2)
+    a._poll()
+    a.act("approve")
+    receipt = dock.service.invoke("commit", {"proposal": preview["data"]["proposal"], "idempotency_key": f"room-{owner}"}, owner)
+    facts["commit"] = receipt["data"]["application"] if receipt["ok"] else receipt["error"]
+    facts["commit_seconds"] = round(time.monotonic() - started, 2)
+    facts["cabinets"] = len(ctx.shell.context.project()["instances"])
+    assert facts["cabinets"] == len(batch), facts
+    dock.disconnect_all()
+    for other in list(App.listDocuments()):
+        if other != name:
+            App.closeDocument(other)
+    App.setActiveDocument(name)
+    reset_assistant(ctx)
+    return facts
 
 
 def external_check(ctx):
@@ -1128,7 +1197,7 @@ def plan_steps_check(ctx):
 
 def edit_values(ctx):
     from formamill.ui.views.widgets import LengthField
-    _ask(ctx, "make the selected cabinet 5 cm wider")
+    _fix(ctx)
     ctx.shell.assistant.act("edit_values")
     ctx.shell.inspector.refresh(force=True)
     rec = ctx.shell.assistant.current
@@ -1170,7 +1239,6 @@ def activity_check(ctx):
 def no_model(ctx):
     ctx.ensure()
     reset_assistant(ctx)
-    no_model_config(ctx)
     ctx.shell.context.select(["center"])
     ctx.shell.palette.open()
     ctx.shell.palette.input.setText("make the selected cabinet 5 cm wider")
@@ -1178,10 +1246,9 @@ def no_model(ctx):
 
 def no_model_check(ctx):
     pal = ctx.shell.palette
-    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:4], "destination": pal.destination.text(),
-             "assistant_status": ctx.shell.status.assistant.text()}
+    facts = {"rows": [(r["kind"], r["label"]) for r in pal.rows][:4], "about": pal.about.text(),
+             "clients_status": ctx.shell.status.clients.text()}
     pal.hide()
-    model_config(ctx)
     return facts
 
 
@@ -1327,6 +1394,26 @@ def make_find_check(ctx):
             "model_selection": ctx.shell.context.selection()}
 
 
+def make_own_sheets(ctx):
+    """A catalogue board is laid out on the maker's sheet, next to the project's sheet for the other boards."""
+    _everyday(ctx, "left", [{"action": "SetMaterial", "target": "left", "surface": "body", "material": "EGGER_H3303_ST10_18",
+                             "scope": "instance"}])
+    make_stage(ctx)
+    page = ctx.shell.make.page
+    page.tabs.changed.emit("sheets")
+    page.tabs.set_current("sheets")
+    Qt.QApplication.processEvents()
+
+
+def make_own_sheets_check(ctx):
+    drawn = sorted({(v.drawing["material"], *v.drawing["size"]) for v in ctx.shell.make.page.views})
+    ctx.shell.set_stage("design")
+    ctx.shell.history("undo")
+    assert ("EGGER_H3303_ST10_18", 2_800_000, 2_070_000) in drawn, drawn
+    assert ("REF_WHITE_18", 2_440_000, 1_220_000) in drawn, drawn
+    return {"drawn": drawn}
+
+
 def make_export(ctx):
     make_stage(ctx)
     data = ctx.shell.make.start("export_job")
@@ -1435,13 +1522,9 @@ def start_check(ctx):
 def start_new_menu(ctx):
     start_list(ctx)
     page = ctx.shell.page.pages["start"]
-    no_model_config(ctx)
     page._new_menu()
-    without = [a.text() for a in page.new_menu.actions()]
-    model_config(ctx)
-    page._new_menu()
-    ctx.menu = {"no_model": without, "with_model": [a.text() for a in page.new_menu.actions()]}
-    # Open the menu under its button for the screenshot (with a model configured).
+    ctx.menu = [a.text() for a in page.new_menu.actions()]
+    # Open the menu under its button for the screenshot.
     page.new_menu.setObjectName("FMNewProjectMenu")
     page.new_menu.aboutToShow.disconnect()
     page.new_menu.popup(page.new_button.mapToGlobal(page.new_button.rect().bottomLeft()))
@@ -1612,18 +1695,6 @@ def worst_offscreen_check(ctx):
             "on_screen": screen.intersects(w.frameGeometry())}
 
 
-def worst_no_model(ctx):
-    ctx.ensure()
-    no_model_config(ctx)
-    ctx.shell.refresh()
-
-
-def worst_no_model_check(ctx):
-    facts = {"assistant_status": ctx.shell.status.assistant.text()}
-    model_config(ctx)
-    return facts
-
-
 def keys(ctx):
     """Real key presses: M switches to Move; typing M into a field does not; Escape returns to Select."""
     from PySide6 import QtCore, QtTest
@@ -1755,14 +1826,17 @@ SCREENS = {
     "palette": (palette_commands, palette_check),
     "palette-ask": (palette_ask, palette_ask_check),
     "proposal": (proposal_ready, proposal_check),
-    "needs-detail": (needs_detail, needs_detail_check),
     "cant-apply": (cant_apply, proposal_check),
     "out-of-date": (out_of_date, out_of_date_check),
     "applied": (applied, applied_check),
     "applied-not-saved": (applied_not_saved, applied_not_saved_check),
     "result-unknown": (result_unknown, result_unknown_check),
-    "working": (working, working_check),
     "external": (external, external_check),
+    "client-project": (client_project, client_project_check),
+    "room-fit": (room_fit, room_fit_check),
+    "everyday-wardrobe": (everyday_wardrobe, _everyday_check),
+    "everyday-corner": (everyday_corner, _everyday_check),
+    "everyday-buttons": (everyday_buttons, everyday_buttons_check),
     "plan-steps": (plan_steps, plan_steps_check),
     "edit-values": (edit_values, edit_values_check),
     "activity": (activity_tab, activity_check),
@@ -1772,6 +1846,7 @@ SCREENS = {
     "check-open": (check_open_editor, check_open_check),
     "check-filter": (check_filter, check_filter_check),
     "make": (make_stage, make_check),
+    "make-own-sheets": (make_own_sheets, make_own_sheets_check),
     "make-find": (make_find, make_find_check),
     "make-export": (make_export, make_export_check),
     "make-render": (make_render, make_render_check),
@@ -1788,6 +1863,5 @@ SCREENS = {
     "worst-mixed": (worst_mixed, worst_mixed_check),
     "worst-canceled": (worst_canceled, worst_canceled_check),
     "worst-offscreen": (worst_offscreen, worst_offscreen_check),
-    "worst-no-model": (worst_no_model, worst_no_model_check),
     "keys": (keys, facts_check),
 }

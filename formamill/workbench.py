@@ -16,24 +16,25 @@ import FreeCADGui as Gui
 from PySide6 import QtCore, QtWidgets as Qt
 
 from .agent_commands import build_candidate
-from .agent_credentials import secret_names
-from .assistant import request_local, validate_proposal
+from .environment import secret_names
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
 from .shell import remember_project
 from .desktop_locale import DesktopLanguage, ENGLISH, LANGUAGES, board_label, chinese, local, set_language
 from .domain import add, compile_project, definition, digest, encode, project, um
 from .fixtures import syn_box
 from .freecad_host import apply_project, new_document, read_project, reveal_headless_saved, verify_geometry
+from . import starter
 from .nesting import REFERENCE, make_parts, plan
 from .quotation import estimate
 
 ROOT = Path(__file__).resolve().parents[1]
-MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_BLUE_18", "REF_DARK_18")
+MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_BLUE_18", "REF_DARK_18", *starter.MATERIALS)
 MATERIAL_LABELS = {
     "REF_WHITE_18": "参考白色板", "REF_OAK_18": "参考橡木板",
     "REF_BLUE_18": "参考蓝色板", "REF_DARK_18": "参考深色板",
     "REF_GLASS_6": "参考玻璃", "REF_STONE_20": "参考石材",
-    "REF_DRAWER_BOTTOM_6": "参考抽屉底板", "REF_DRAWER_12": "参考抽屉围板",
+    "REF_DRAWER_BOTTOM_6": "参考抽屉底板", "REF_DRAWER_12": "参考抽屉围板", "REF_RAIL": "挂衣杆管材",
+    **{key: row["name_zh"] for key, row in starter.MATERIALS.items()},
 }
 FAMILIES = dict(base="地柜", wall="吊柜", wardrobe="衣柜", open="开放柜", vanity="浴室柜",
                 drawers="抽屉柜", corner="转角柜", panel="独立板件", worktop="台面")
@@ -44,6 +45,11 @@ EDGES = dict(x_min="X 最小侧", x_max="X 最大侧", y_min="Y 最小侧", y_ma
 OPERATIONS = dict(blind_hole="盲孔", through_hole="通孔", straight_groove="直槽",
                   rectangular_opening="矩形开口", round_opening="圆形开口", side_hole="侧孔")
 ISSUES = {
+    "SLIDE_LENGTH_UNAVAILABLE": "所选滑轨没有适合此深度的长度",
+    "WALL_FIT_WIDTH": "柜体总宽超过墙面",
+    "WALL_FIT_DEPTH": "柜体进深超过房间",
+    "WALL_FIT_HEIGHT": "柜体高于天花",
+    "WALL_OPENING_BLOCKED": "柜体遮挡门窗",
     "PROJECT_RULE_BROKEN": "违反本工程设定的限制",
     "HARDWARE_MODEL_UNCONFIRMED": "五金型号待确认",
     "PLUMBING_CLEARANCE_MISSING": "缺少管线避让",
@@ -289,7 +295,7 @@ class Actions:
             ("Export", "Export reference job", "导出参考工单", self.export),
             ("ExchangeDXF", "Export DXF for review", "导出 DXF 复核包", self.exchange_dxf),
             ("Render", "Render current revision", "渲染当前修订", self.render),
-            ("AI", "Design Assistant", "设计助手", self.ai),
+            ("AI", "Connect an AI client", "连接 AI 客户端", self.ai),
             ("Language", "Language", "界面语言", self.language),
             ("Engineering", "Show or hide CAD tools", "显示或隐藏 CAD 工具", self.toggle_engineering),
         ]
@@ -297,7 +303,6 @@ class Actions:
                       for key, en, zh, callback in commands}
         for name, command in registered.items():
             Gui.addCommand(name, command)
-        Gui.addCommand("FormaMill_AIClassic", _Command("Classic local edit", "经典本地修改", self.ai_classic))
         self.locale = DesktopLanguage(main_window(), registered)
         return {"menu": [f"FormaMill_{key}" for key, *_ in commands],
                 "toolbar": [f"FormaMill_{key}" if key != "Separator" else key for key in (
@@ -359,31 +364,6 @@ class Actions:
             entry = Qt.QLineEdit(existing.get(key, ""))
             form.addRow(local(label, zh), entry)
             fields[key] = entry
-        suggest = Qt.QPushButton(local("Extract draft from a description", "从文字提取草稿"))
-        form.addRow(suggest)
-
-        def start():
-            message, ok = Qt.QInputDialog.getMultiLineText(dialog, "FormaMill", local("Describe the order", "描述客户订单"))
-            if not ok or not message.strip():
-                return
-            task = _AIRequest({}, message, main_window(), brief=True)
-            self.workers.append(task)
-            suggest.setEnabled(False)
-
-            def fill(result, error):
-                self.workers.remove(task)
-                if not dialog.isVisible():
-                    return
-                suggest.setEnabled(True)
-                if result is None:
-                    Qt.QMessageBox.warning(dialog, "FormaMill", error)
-                else:
-                    for key, field in fields.items():
-                        field.setText(result["fields"][key])
-            task.ready.connect(fill)
-            task.start()
-
-        suggest.clicked.connect(start)
         _buttons(form, dialog)
         if dialog.exec():
             values = validate_brief({key: entry.text() for key, entry in fields.items()})
@@ -482,10 +462,10 @@ class Actions:
 
     def insert_family(self, family):
         """Place a library template at the end of the run as one undoable insert, then select it."""
-        from .ui.library import insert_command, next_id
+        from .ui.library import insert_commands, next_id
         doc, p = self._active()
         iid = next_id(p, family)
-        updated, _, _ = build_candidate(p, [insert_command(p, family, iid)])
+        updated, _, _ = build_candidate(p, insert_commands(p, family, iid))
         self._apply(doc, updated, "Insert FormaMill module")
         if (shell := _shell()) is not None:
             shell.context.select([iid])
@@ -1115,38 +1095,11 @@ class Actions:
         return show_studio(main_window(), service, service.bind(doc), initial, auto_preview=True)
 
     def ai(self):
-        if (shell := _inspector_shell()) is not None and shell.palette is not None:
-            shell.palette.open(ask=True)
-            return
         self.activate_assistant()
-        self.assistant_dock.raise_()
-        self.assistant_dock.input.setFocus()
-
-    def ai_classic(self):
-        doc, p = self._active()
-        binding = self.edit_bindings.get(doc.Name)
-        message, okay = Qt.QInputDialog.getMultiLineText(main_window(), "FormaMill", local("Describe a furniture edit", "描述要修改的内容"))
-        if not okay or not message.strip():
+        if (shell := _inspector_shell()) is not None:
+            shell.client_settings()
             return
-        task = _AIRequest(deepcopy(p), message, main_window())
-        self.workers.append(task)
-
-        def finish(preview, response):
-            self.workers.remove(task)
-            if preview is None:
-                Qt.QMessageBox.information(main_window(), "FormaMill", response)
-                return
-            diff = local("Apply this draft edit?", "应用这项草稿修改？") + "\n\n" + response
-            for key, label in (("added_parts", "新增板件"), ("removed_parts", "删除板件"), ("changed_parts", "修改板件")):
-                diff += f"\n{local(key, label)}: {len(preview[key])}"
-            if Qt.QMessageBox.question(main_window(), "FormaMill", diff) == Qt.QMessageBox.Yes:
-                if digest(read_project(doc)) != preview["previous_revision"]:
-                    Qt.QMessageBox.warning(main_window(), "FormaMill", local("Project changed. Request a new preview.", "工程已变更，请重新预览。"))
-                else:
-                    self._apply(doc, preview["project"], "Apply AI draft edit", binding=binding)
-
-        task.ready.connect(finish)
-        task.start()
+        self.assistant_dock.raise_()
 
     def language(self):
         labels = list(LANGUAGES.values())
@@ -1214,31 +1167,6 @@ class Actions:
         if Gui.activeDocument():
             Gui.activeDocument().activeView().viewAxonometric()
             Gui.activeDocument().activeView().fitAll()
-
-
-class _AIRequest(QtCore.QThread):
-    ready = QtCore.Signal(object, str)
-
-    def __init__(self, p, prompt, parent, *, brief=False):
-        super().__init__(parent)
-        self.project, self.prompt, self.brief = p, prompt, brief
-
-    def run(self):
-        try:
-            from .agent_providers import load_config
-            cfg = load_config()
-            if cfg.cloud:
-                raise ValueError("Use the Design Assistant for cloud models.")
-            endpoint, model = cfg.endpoint, cfg.model
-            if self.brief:
-                from .brief import propose
-                result, _ = propose(self.prompt, endpoint=endpoint, model=model)
-                self.ready.emit(result, "")
-                return
-            proposal, _ = request_local(self.project, self.prompt, endpoint=endpoint, model=model)
-            self.ready.emit(validate_proposal(self.project, proposal, request_text=self.prompt), proposal["message"])
-        except Exception as exc:
-            self.ready.emit(None, str(exc))
 
 
 class _RevealObserver:

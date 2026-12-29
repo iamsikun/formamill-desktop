@@ -13,7 +13,6 @@ The FormaMill source license applies to our source. The upstream programs and pa
 | IngeTrazo | [0.6.1, ffc7187bbaf8222ea5f5f19e33f6c4ed81ad4ad5](https://github.com/ingelibre/ingetrazo/tree/ffc7187bbaf8222ea5f5f19e33f6c4ed81ad4ad5) | GPL-3.0-or-later. Separate evaluation only. |
 | Model Context Protocol Python SDK | [2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0) | MIT. The desktop package carries the SDK in its connector worker and retains the distribution notices for transitive dependencies. |
 | ezdxf, reportlab, qrcode, Pillow and other Python packages | `uv.lock` records exact versions and artifact hashes | Preserve package metadata and license files. The per-platform Python SBOM is generated from the actual packaged site directory. |
-| Qwen3 4B local evaluation | [Ollama Qwen3 distribution](https://ollama.com/library/qwen3), full GGUF hash in the trial record | Apache-2.0 for model; [llama.cpp](https://github.com/ggml-org/llama.cpp) MIT. Optional evaluation dependency. The installer does not include model weights. |
 
 ## Photography assets
 

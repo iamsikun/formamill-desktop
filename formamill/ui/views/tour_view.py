@@ -97,7 +97,7 @@ class ReplyList(Qt.QWidget):
     def say(self, text):
         self.rows.addWidget(plain("“" + text + "”"))
         if self.ask:
-            self._button(tr("Ask the assistant about this…", "就此询问助手…", "就此詢問助手…"), lambda: self.ask(text))
+            self._button(tr("Copy for your AI client", "复制给 AI 客户端", "複製給 AI 用戶端"), lambda: self.ask(text))
 
     def _button(self, text, action):
         button = Qt.QPushButton(text)

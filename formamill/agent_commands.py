@@ -2,13 +2,12 @@
 from collections import Counter
 from copy import deepcopy
 from decimal import Decimal
-import re
 
-from . import models, recipe as recipes, staging
+from . import models, production, recipe as recipes, staging, starter
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
-from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um
+from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um, RAIL, zones
 
-MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_DARK_18", "REF_BLUE_18")
+MATERIALS = ("REF_WHITE_18", "REF_OAK_18", "REF_DARK_18", "REF_BLUE_18", *starter.MATERIALS)
 DIMENSIONS = ("width", "depth", "height", "thickness")
 FAMILIES = ("base", "wall", "wardrobe", "open", "vanity", "drawers", "corner", "panel", "worktop")
 LENGTH_FIELDS = ("width", "depth", "height", "thickness", "back", "toe", "gap",
@@ -16,7 +15,10 @@ LENGTH_FIELDS = ("width", "depth", "height", "thickness", "back", "toe", "gap",
 WARNING_CODES = {
     "MANUFACTURING_SCOPE_UNCONFIRMED", "REFERENCE_RULES_AND_MACHINE_UNAPPROVED",
     "HARDWARE_MODEL_UNCONFIRMED", "PLUMBING_CLEARANCE_MISSING", "DOOR_SWING_CLEARANCE",
-    "DRAWER_TRAVEL_UNCONFIRMED", "DRAWER_OPEN_CLEARANCE",
+    "DRAWER_TRAVEL_UNCONFIRMED", "DRAWER_OPEN_CLEARANCE", "SLIDE_LENGTH_UNAVAILABLE",
+    # Not decided yet: every new cabinet starts with these. They are reported, and still stop release for manufacture.
+    "THICKNESS_ASSUMED", "EDGE_BANDING_UNDEFINED", "JOINERY_UNDEFINED", "HARDWARE_DRILLING_UNDEFINED",
+    "MACHINING_UNDEFINED", "PURCHASED_ITEM_UNCONFIRMED",
 }
 
 
@@ -37,6 +39,8 @@ def number(lo, hi, kind="integer"):
     return {"type": kind, "minimum": lo, "maximum": hi}
 
 
+MAX_COMMANDS = 1000          # one preview can hold a whole room; the operator still approves it as one change
+
 TEXT = {"type": "string", "minLength": 1, "maxLength": 256}
 ID = {**TEXT, "maxLength": 96}
 BOOL = {"type": "boolean"}
@@ -44,6 +48,7 @@ UNIT = choices("mm", "cm", "in")
 VALUE = number(-100000, 100000, "number")
 POINT = array(VALUE, 3, 3)
 MEASURE = {"value": VALUE, "unit": UNIT}
+BAY = {**number(0, 13), "description": "Opening between uprights, 1 from the left. 0 is the full width."}
 SCOPE = {"scope": choices("instance", "linked")}
 TARGET = {"target": ID}
 OPERATION = record({
@@ -105,10 +110,21 @@ COMMANDS = {
     "AdjustDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
     "MatchDimension": ({**TARGET, "field": choices(*DIMENSIONS), "reference": ID}, SCOPE),
     "SetConstruction": ({**TARGET, "field": choices(*LENGTH_FIELDS[4:]), **MEASURE}, SCOPE),
-    "SetShelfHeight": ({**TARGET, "shelf": ID, **MEASURE}, SCOPE),
-    "AddShelf": ({**TARGET, "shelf": ID, **MEASURE}, SCOPE),
+    "SetShelfHeight": ({**TARGET, "shelf": ID, **MEASURE}, {**SCOPE, "bay": BAY}),
+    "AddShelf": ({**TARGET, "shelf": ID, **MEASURE}, {**SCOPE, "bay": BAY}),
     "RemoveShelf": ({**TARGET, "shelf": ID}, SCOPE),
-    "SetFront": ({**TARGET, "front": choices("open", "doors", "drawers"), "count": number(0, 12)}, SCOPE),
+    # An upright board. ``value`` is its left face, measured from the left side of the cabinet.
+    "SetDivider": ({**TARGET, "divider": ID, **MEASURE}, SCOPE),
+    "RemoveDivider": ({**TARGET, "divider": ID}, SCOPE),
+    # A hanging rail. ``value`` is its underside, measured like a shelf from the underside of the cabinet.
+    "SetRail": ({**TARGET, "rail": ID, **MEASURE}, {**SCOPE, "bay": BAY}),
+    "RemoveRail": ({**TARGET, "rail": ID}, SCOPE),
+    # mixed: ``count`` doors and ``drawers`` drawers in a bank ``drawer_height`` high at the top or bottom.
+    "SetFront": ({**TARGET, "front": choices("open", "doors", "drawers", "mixed"), "count": number(0, 12)},
+                 {**SCOPE, "drawers": number(1, 12), "drawer_height": VALUE, "drawers_at": choices("top", "bottom"), "unit": UNIT}),
+    # L: two legs, ``size`` deep, with a folding pair of doors. blind: ``size`` is the width hidden by the next run.
+    "SetCorner": ({**TARGET, "type": choices("L", "blind", "none")}, {**SCOPE, "size": VALUE, "unit": UNIT}),
+    "SetHardware": ({**TARGET, "kind": choices(*starter.KINDS), "model": choices(*starter.HARDWARE, "none")}, SCOPE),
     "SetMaterial": ({**TARGET, "surface": choices("body", "front"), "material": choices(*MATERIALS)}, SCOPE),
     "SetGrain": ({**TARGET, "grain": choices("vertical", "horizontal", "none", "x", "y")}, SCOPE),
     "SetGlass": ({**TARGET, "glazed": BOOL}, SCOPE),
@@ -124,12 +140,15 @@ COMMANDS = {
     "ResizeRun": ({"targets": array(ID, 1), "locked": array(ID), "allocation": choices("equal", "proportional")},
                   {**MEASURE, "keep_total": BOOL}),
     "Insert": ({"id": ID, "family": choices(*FAMILIES), "width": VALUE, "depth": VALUE, "height": VALUE,
-                "unit": UNIT}, {"position": POINT, "doors": number(0, 12), "drawers": number(0, 12)}),
+                "unit": UNIT}, {"position": POINT, "doors": number(0, 12), "drawers": number(0, 12),
+                               "corner": choices("L", "blind"), "corner_size": VALUE}),
     "SetEdging": ({**TARGET, "board": ID, "edge": choices("x_min", "x_max", "y_min", "y_max"), **MEASURE}, SCOPE),
     "SetMachining": ({**TARGET, "board": ID, "unit": UNIT, "operations": array(OPERATION, 0, 24)}, SCOPE),
     "SetRequirements": ({"fields": REQUIREMENTS}, {}),
     "SetRule": ({"id": ID, "rule": choices(*staging.RULES, "none")}, {**MEASURE, "target": ID, "amount": number(1, 10**8, "number")}),
     "SetManufacturingScope": ({"targets": array(ID)}, {}),
+    # The named presets only. Their sizes, the machine and the construction rules are DESKTOP_COMMANDS.
+    "SetJoineryPreset": ({"preset": choices(*production.PRESETS)}, {}),
     **VISUAL_COMMANDS,
 }
 COMMAND_SCHEMA = {"anyOf": [record({"action": choices(action), **required}, optional)
@@ -145,53 +164,28 @@ DESKTOP_COMMANDS = {
     "ImportModel": ({"id": ID, "model": {"type": "object"}}, {}),
     # A material from this computer's own library. Only a person can say which product it is.
     "ImportMaterial": ({"id": ID, "material": {"type": "object"}}, {}),
+    # Shop rules and the router. ``sizes`` holds lengths in ``unit``; what is not named keeps its value.
+    "SetJoineryRules": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.JOINERY_SIZES, VALUE)),
+        "slide_positions": array(VALUE, 1, 24), "hinge_plate": choices(*production.HINGE_PLATES),
+        "reset": BOOL, "remove": BOOL}),
+    "SetConstructionRules": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.RULE_SIZES, VALUE)),
+        "hinges": array(record({"count": number(1, 12)}, {"up_to": VALUE}), 1, 12), "reset": BOOL}),
+    "SetRouterProfile": ({}, {
+        "unit": UNIT, "sizes": record({}, dict.fromkeys(production.ROUTER_SIZES, VALUE)),
+        "grain_axis": choices("x", "y", "none"), "remove": BOOL}),
 }
 DESKTOP_ONLY = frozenset(DESKTOP_COMMANDS)
 DESKTOP_SCHEMA = {"anyOf": [*COMMAND_SCHEMA["anyOf"], *(record({"action": choices(action), **required}, optional)
                                                           for action, (required, optional) in DESKTOP_COMMANDS.items())]}
 # Keys whose numbers are lengths. Each needs an explicit unit on the same command.
 LENGTH_KEYS = ("value", "width", "depth", "height", "position", "operations", "trim", "kerf",
-               "shapes", "offset", "openings", "drop", "length", "eye", "look_to", "distance")
-# Changes that alter what is released for manufacture. Never inferred by a model or
-# accepted from an external client; a local request must name the scope explicitly.
+               "shapes", "offset", "openings", "drop", "length", "eye", "look_to", "distance",
+               "drawer_height", "size", "corner_size", "sizes", "slide_positions", "hinges")
+# Changes that alter what is released for manufacture. Never accepted from an external client:
+# a person makes them in FormaMill and confirms twice.
 HIGH_RISK = frozenset({"SetManufacturingScope"})
-EDIT_INTENT = re.compile(
-    r"\b(?:set|change|make|widen|narrow|raise|lower|increase|reduce|decrease|add|remove|delete|insert|create"
-    r"|move|rotate|turn|mirror|flip|copy|duplicate|detach|align|resize|replace|swap|switch|use|apply|update"
-    r"|adjust|match|put|place|keep|convert|extend|shorten|shrink|enlarge|edit|modify|give|split|equali[sz]e"
-    r"|include|exclude|scope|fit|install|fill|design|decorate|furnish|light|brighten|dim|paint|style|import)\w*"
-    r"|\d\s*(?:mm|cm|in(?:ch(?:es)?)?|millimet|centimet|毫米|公厘|厘米|公分|英寸)(?![a-z])"
-    r"|改|换|设|加|减|删|移|建|添|增|调|镜像|旋转|复制|对齐|放|装|变成|做成|设计|設計|布置|佈置|灯光|燈光|匹配|拆|缩|扩|替|用|包含|排除",
-    re.I,
-)
-SCOPE_INTENT = re.compile(
-    r"manufactur\w*\s+scope|production\s+scope|scope\s+(?:of|for)\s+(?:manufactur|production)"
-    r"|制造范围|生产范围|加工范围", re.I)
-_POLITE = re.compile(r"^(?:(?:can|could|would|will)\s+(?:you|we)\b|please\b|kindly\b|请(?!问)|帮|麻烦)", re.I)
-_ASKS = re.compile(
-    r"^(?:what|which|how|why|where|when|who|whose|is|are|was|were|does|do|did|has|have|should|shall)\b"
-    r"|什么|多少|为什么|怎么样|哪|是否|请问|吗[\s。.!！?？]*$|呢[\s。.!！?？]*$", re.I)
-
-
-def read_only_request(text):
-    """A question about the design, not a request to change it."""
-    text = text.strip()
-    if _POLITE.search(text):
-        return False
-    return text.endswith(("?", "？")) or bool(_ASKS.search(text)) or not EDIT_INTENT.search(text)
-
-
-def screen_request(turns, commands):
-    """Bind model-proposed commands to what the user actually asked for."""
-    if not commands:
-        return
-    if not turns or not all(isinstance(turn, str) for turn in turns):
-        raise DesignError("A model proposal needs the user's request.")
-    text = "\n".join(turns)
-    if read_only_request(turns[-1]) or not EDIT_INTENT.search(text):
-        raise DesignError("This request only reads the design. Ask for the change directly to preview an edit.")
-    if any(cmd.get("action") in HIGH_RISK for cmd in commands) and not SCOPE_INTENT.search(text):
-        raise DesignError("Manufacturing scope changes need an explicit request for the manufacturing scope.")
 
 
 def require_units(cmd):
@@ -203,6 +197,15 @@ def require_units(cmd):
 def check(schema, value, path="input"):
     """Validate the small JSON Schema vocabulary used on the wire."""
     if "anyOf" in schema:
+        named = {c["properties"]["action"]["enum"][0]: c for c in schema["anyOf"] if "action" in c.get("properties", {})}
+        if named:                    # commands: report what is wrong with this one, not that none of them match
+            action = value.get("action") if isinstance(value, dict) else None
+            if not isinstance(action, str) or action not in named:
+                raise DesignError(f"{path}.action: use one of {', '.join(named)}.")
+            try:
+                return check(named[action], value, path)
+            except DesignError as exc:
+                raise DesignError(f"{action} at {exc}") from exc
         for candidate in schema["anyOf"]:
             try:
                 check(candidate, value, path)
@@ -217,8 +220,8 @@ def check(schema, value, path="input"):
         if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
             raise DesignError(f"{path}: expected an object.")
         fields = schema.get("properties", {})
-        if set(schema.get("required", [])) - value.keys():
-            raise DesignError(f"{path}: missing required fields.")
+        if missing := sorted(set(schema.get("required", [])) - value.keys()):
+            raise DesignError(f"{path}: missing required fields: {', '.join(missing)}.")
         additional = schema.get("additionalProperties", True)
         for key, item in value.items():
             if key in fields:
@@ -531,6 +534,92 @@ def _apply_staging(p, cmd):
     _drop_empty(p, "staging")
 
 
+def _clean(d, *keys):
+    """Drop an unused optional field, so taking a feature out again restores the original revision."""
+    for key in keys:
+        if key in d and not d[key]:
+            del d[key]
+
+
+def _set_corner(d, kind, size):
+    if kind == "none":
+        d.pop("corner", None)
+        return
+    if size is None:
+        size = min(560_000, min(d["width"], d["depth"]) * 5 // 8) if kind == "L" else d["width"] // 2
+    if kind == "L":
+        d["corner"] = {"type": "L", "arm": size}
+        d["doors"] = 2 if d["doors"] else 0
+    else:
+        d["corner"] = {"type": "blind", "blind": size}
+        d["doors"] = min(d["doors"], 1)
+
+
+def _set_front(d, cmd):
+    front, count = cmd["front"], cmd["count"]
+    if (front == "open") != (count == 0):
+        raise DesignError("Choose a compatible front and count.")
+    extra = {"drawers", "drawer_height", "drawers_at"} & cmd.keys()
+    if front != "mixed" and extra:
+        raise DesignError(f"{', '.join(sorted(extra))}: use these with front mixed.")
+    old = d.get("drawer_zone")
+    d.update(doors=count if front in ("doors", "mixed") else 0,
+             drawers=count if front == "drawers" else cmd.get("drawers", (d["drawers"] if old else 0) or 1) if front == "mixed" else 0)
+    if front != "doors":
+        d["internal_drawers"] = 0
+    d.pop("drawer_zone", None)
+    if front == "drawers":
+        d["shelves"] = {}
+        for key in ("dividers", "rails", "shelf_bays"):
+            d.pop(key, None)
+    if front == "mixed":
+        body = d["height"] - d["toe"]
+        high = um(cmd["drawer_height"], cmd["unit"]) if "drawer_height" in cmd else (
+            old["height"] if old else min(180_000 * d["drawers"], body // 2))
+        d["drawer_zone"] = {"height": high, "at": cmd.get("drawers_at", old["at"] if old else "top")}
+        _drop_outside(d)
+
+
+def _drop_outside(d):
+    """Shelves and rails that the drawer bank now takes the place of are removed; the change lists them."""
+    t, (low, high) = d["thickness"], zones(d)[0]
+    d["shelves"] = {k: z for k, z in d["shelves"].items() if low + t <= z <= high - 2 * t}
+    if "rails" in d:
+        d["rails"] = {k: r for k, r in d["rails"].items() if low + t <= r["z"] <= high - t - RAIL[1]}
+    if "shelf_bays" in d:
+        d["shelf_bays"] = {k: n for k, n in d["shelf_bays"].items() if k in d["shelves"]}
+    _clean(d, "rails", "shelf_bays")
+
+
+def _interior(d, cmd, facts):
+    """Dividers and hanging rails."""
+    action = cmd["action"]
+    kind = "divider" if "divider" in cmd else "rail"
+    rows, key = d.setdefault(kind + "s", {}), cmd[kind]
+    if action.startswith("Remove"):
+        if key not in rows:
+            raise DesignError(f"Select an existing {kind}.")
+        del rows[key]
+        count = len(d.get("dividers", {})) + 1
+        if kind == "divider":                        # what stood in a bay that is gone goes back to the full width
+            if "shelf_bays" in d:
+                d["shelf_bays"] = {k: n for k, n in d["shelf_bays"].items() if n <= count}
+            for rail in d.get("rails", {}).values():
+                if rail.get("bay", 0) > count:
+                    del rail["bay"]
+    else:
+        value = integer(um(cmd["value"], cmd["unit"]), kind, 1)
+        old = rows.get(key)
+        if kind == "divider":
+            rows[key] = value
+        else:
+            bay = cmd.get("bay", (old or {}).get("bay", 0))
+            rows[key] = {"z": value, **({"bay": bay} if bay else {})}
+        facts.append({"object": cmd["target"], "field": f"{kind} {key}", "input": cmd["value"], "input_unit": cmd["unit"],
+                      "source": "requested", "rule": "explicit", "result_um": value})
+    _clean(d, "dividers", "rails", "shelf_bays")
+
+
 def _apply(p, cmd, facts):
     action = cmd["action"]
     if action in VISUAL_COMMANDS or action in ("ImportModel", "ImportMaterial"):
@@ -548,6 +637,11 @@ def _apply(p, cmd, facts):
         add(p, cmd["id"], definition(cmd["family"], *sizes, doors=cmd.get("doors", 0),
                                      drawers=cmd.get("drawers", 0)),
             [_millimetres(n) for n in _point(cmd.get("position", [0, 0, 0]), unit)])
+        if "corner" in cmd:
+            size = um(cmd["corner_size"], unit) if "corner_size" in cmd else None
+            _set_corner(p["definitions"][cmd["id"]], cmd["corner"], size)
+        elif "corner_size" in cmd:
+            raise DesignError("Choose the corner type for this corner_size.")
         for key, result in zip(("width", "depth", "height"), sizes):
             facts.append({"object": cmd["id"], "field": key, "input": cmd[key], "input_unit": unit,
                           "rule": "explicit", "result_um": um(result), "source": "requested"})
@@ -581,6 +675,9 @@ def _apply(p, cmd, facts):
         profile.update({key: integer(um(cmd[key], unit), key, 1) for key in ("width", "height", "trim", "kerf")})
         p["stock_profile"] = profile
         plan(compile_project(p), profile)        # rejects a profile the layout cannot use
+        return
+    if action in production.ACTIONS:
+        production.apply(p, cmd)
         return
     if action == "SetQuoteRates":
         from .quotation import estimate
@@ -645,20 +742,34 @@ def _apply(p, cmd, facts):
             evidence = {"input": cmd["value"], "input_unit": unit, "source": "requested",
                         "rule": "add_to_current_field" if relative else "explicit"}
         values[field] = integer(value, field, 0 if action == "SetConstruction" else 1)
+        if "bay" in cmd:
+            places = d.setdefault("shelf_bays", {})
+            places.pop(field, None)
+            if cmd["bay"]:
+                places[field] = cmd["bay"]
+            _clean(d, "shelf_bays")
         facts.append({"object": iid, "field": field, "base_um": base, "result_um": value, **evidence})
     elif action == "RemoveShelf":
         if cmd["shelf"] not in d["shelves"]:
             raise DesignError("Select an existing shelf.")
         del d["shelves"][cmd["shelf"]]
+        d.get("shelf_bays", {}).pop(cmd["shelf"], None)
+        _clean(d, "shelf_bays")
+    elif action in ("SetDivider", "RemoveDivider", "SetRail", "RemoveRail"):
+        _interior(d, cmd, facts)
+    elif action == "SetCorner":
+        _set_corner(d, cmd["type"], um(cmd["size"], unit) if "size" in cmd else None)
+    elif action == "SetHardware":
+        chosen = d.setdefault("hardware_models", {})
+        if cmd["model"] == "none":
+            chosen.pop(cmd["kind"], None)
+        else:
+            if starter.HARDWARE[cmd["model"]]["kind"] != starter.KINDS[cmd["kind"]]:
+                raise DesignError(f"{cmd['model']} is not for {cmd['kind']}.")
+            chosen[cmd["kind"]] = starter.proposal(cmd["model"])
+        _clean(d, "hardware_models")
     elif action == "SetFront":
-        front, count = cmd["front"], cmd["count"]
-        if (front == "open") != (count == 0):
-            raise DesignError("Choose a compatible front and count.")
-        d.update(doors=count if front == "doors" else 0, drawers=count if front == "drawers" else 0)
-        if front != "doors":
-            d["internal_drawers"] = 0
-        if front == "drawers":
-            d["shelves"] = {}
+        _set_front(d, cmd)
     elif action == "SetMaterial":
         d["material" if cmd["surface"] == "body" else "front_material"] = cmd["material"]
     elif action == "SetGrain":
@@ -689,6 +800,13 @@ def _apply(p, cmd, facts):
                  "depth": um(op["depth"], unit), "source": "Requested reference operation"}
                 for op in cmd["operations"]
             ]
+
+
+    for key in ("material", "front_material"):
+        board = starter.MATERIALS.get(d[key])
+        if board and board["thickness"] != d["thickness"]:
+            raise DesignError(f"{board['name']} is {_millimetres(board['thickness']):g} mm thick. Set the board thickness to match, "
+                              "or choose another material.")
 
 
 def issue_diff(before, after):
@@ -758,22 +876,20 @@ def describe_change(prior, next_project, before, after):
             "issues": issue_diff(before, after)}
 
 
-def build_candidate(project, commands, *, allowed_measurements=None, desktop=False):
+def build_candidate(project, commands, *, desktop=False):
     """``desktop=True`` also accepts the desktop-only shop-setting commands (the FormaMill window's own edits)."""
-    check(array(DESKTOP_SCHEMA if desktop else COMMAND_SCHEMA, 1, 16), commands, "commands")
+    check(array(DESKTOP_SCHEMA if desktop else COMMAND_SCHEMA, 1, MAX_COMMANDS), commands, "commands")
     before = compile_project(project)
     draft = deepcopy(project)
     facts = []
-    for cmd in commands:
-        require_units(cmd)
-        if allowed_measurements is not None and cmd["action"] not in VISUAL_COMMANDS and any(key in cmd for key in LENGTH_KEYS):
-            values = [cmd[k] for k in ("value", "width", "depth", "height") if k in cmd]
-            values += cmd.get("position", [])
-            for op in cmd.get("operations", []):
-                values.extend([*op["at"], *op["size"], op["depth"]])
-            if any(abs(um(v, cmd["unit"])) not in allowed_measurements for v in values):
-                raise DesignError("Confirm the exact measurement and unit before applying this edit.")
-        _apply(draft, cmd, facts)
+    for i, cmd in enumerate(commands):
+        try:
+            require_units(cmd)
+            _apply(draft, cmd, facts)
+        except DesignError as exc:
+            if len(commands) == 1:
+                raise
+            raise DesignError(f"commands[{i}] {cmd['action']}: {exc}") from exc
     after = compile_project(draft)
     change = describe_change(project, draft, before, after)
     return draft, after, {**change, "measurements": facts}

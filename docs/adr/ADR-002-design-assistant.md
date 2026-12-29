@@ -10,6 +10,8 @@ Before writing a native transaction, persist the idempotency intent. Record a co
 
 Amendment, 2026-12-28: drafts. A model that cannot see its design cannot improve it, and an approval for every small picture would stop it after each try. One approval in the Dock therefore allows a limited number of `look` drafts for one connection: 10 by default, never more than 30. The count is always visible and can be withdrawn. A draft is drawn on this computer from the open design or from a copy with trial commands. It never writes the project, is not a manufacturing record and is deleted afterwards. Every change to the design, every full render and every export still needs its own approval.
 
+Amendment, 2026-12-28: no built-in model. The desktop no longer contains a model client, provider settings, stored API keys, a chat or online image generation. Agents such as Claude Code and Codex connect over MCP. The Dock keeps the bridge, pairing, approval cards, receipts and Undo. The former checks that compared a model's numbers with the user's own words applied only to the built-in chat, so the approval card is now the one gate for a client's edit. The references to model providers above and below describe the original design.
+
 Implementation and acceptance order:
 
 1. Freeze the cases in `fixtures/agent/acceptance.json`. Build the command kernel, native state and Qt queue, Dock, and a local MCP round trip. Exercise the actual FreeCAD document, read back geometry and Undo.

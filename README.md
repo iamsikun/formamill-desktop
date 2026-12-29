@@ -1,6 +1,6 @@
 # FormaMill 家具设计
 
-简体中文 · [English](README.en.md) · [下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) · [遇到问题](#help) · [连接设计助手](#llm)
+简体中文 · [English](README.en.md) · [下载页](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) · [遇到问题](#help) · [连接 AI 客户端](#llm)
 
 用 FormaMill 画柜子、改尺寸、看效果图、导出参考清单。第一次可以从一个 **600 毫米** 宽的示例柜开始。软件自带 FreeCAD，下载后可以离线练习，无需注册、编程或设置 AI。
 
@@ -51,7 +51,7 @@ Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 
 
 确认能重新打开练习文件后，可删除下载的 ZIP，保留解压好的整个文件夹。
 
-在这个例子中，临时文件和导出的成果分别放在 `E:\FormaMill-Data\Temp` 和 `E:\FormaMill-Data\Outputs`。软件一次只处理一个导出或渲染任务。设置、最近打开的路径和助手记录仍在这台电脑上，Windows 自身也需要一些可用空间。
+在这个例子中，临时文件和导出的成果分别放在 `E:\FormaMill-Data\Temp` 和 `E:\FormaMill-Data\Outputs`。软件一次只处理一个导出或渲染任务。设置、最近打开的路径和提议回执仍在这台电脑上，Windows 自身也需要一些可用空间。
 
 <a id="windows"></a>
 
@@ -77,12 +77,6 @@ Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 
 4. 按 **Ctrl + S**（Mac 用 **⌘ + S**）。选程序文件夹以外的位置，例如 `E:\我的图纸` 或“文稿”，保存为 `练习.fmill`。等顶部显示 **已保存** 再退出。
 5. 再次启动，点 **打开文件…**，选刚才的 `练习.fmill`。单击柜子，看到宽度仍是 **650 毫米** 就成功了。再点“示例工程”会新建一个 600 毫米的柜子。
 
-<details>
-<summary>看图找按钮 · 右边是“开始使用”，左下角是“示例工程”</summary>
-
-![FormaMill 中文首页，右侧有开始使用，左下角有示例工程](docs/manual/img/welcome.zh.png)
-
-</details>
 
 **布置房间**　保存后，在左侧柜体库往下滚到 **软装** 或 **电器**，点一下沙发、盆栽或冰箱即可放置。选中柜体，在右侧打开 **饰面、拉手与柜脚**，就能选拉手。点图纸上方的 **实景** 查看材质和阴影。这些都不会改动板件和拆单，点“撤销”即可还原。
 
@@ -115,7 +109,7 @@ Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 
 
 - **离线使用**　联网电脑下载对应的一个文件即可。Windows 可直接把整个解压好的文件夹带走。第一次练习无需下载模型或另装 FreeCAD。
 - **更新**　先备份工程，退出软件。Windows 将新版本解压到新文件夹，保留同级的 `FormaMill-Data`。确认旧工程能打开再移除旧程序。Mac 请先备份旧版应用。
-- **卸载**　退出后移除对应的程序文件夹或 Mac 应用，以及不用的旧快捷方式。保留自己的工程和导出成果。设置、助手记录和另存的凭据会保留。
+- **卸载**　退出后移除对应的程序文件夹或 Mac 应用，以及不用的旧快捷方式。保留自己的工程和导出成果。设置和提议回执会保留。Preview 6 或更早版本为内置助手保存的 API 密钥也会保留，请在钥匙串访问或 Windows 凭据管理器中删除以 `FormaMill.Model:` 开头的条目。
 - **专业 CAD 工具**　为了节省空间，Windows 版和 Mac 版都去掉了 FreeCAD 自带的一些工具：受力分析（FEM）、数控刀路（CAM）、建筑建模（BIM）、OpenSCAD、机器人（Robot）、逆向工程和插件管理器。FormaMill 的柜体设计、导出和渲染不需要它们。如果要用，请另外安装 [FreeCAD](https://www.freecad.org/downloads.php)。
 - **图文手册**　Windows 在解压目录、Mac 在磁盘映像中打开 `FormaMill User Manual/index.html`。可以从第 3 章开始。安装方法请以本页为准。
 
@@ -129,55 +123,25 @@ Mac 版已在 Apple 芯片 Mac mini 上实测。Windows 版已在一台 Windows 
 
 <a id="llm"></a>
 
-## 可选 · 在软件里使用 AI
+## 可选 · 连接 Claude Code、Codex 等 AI 客户端
 
-让 ChatGPT 教你点哪里，发本页链接就够了。要让助手读取当前工程或预览修改，请先打开**新的示例工程**，让宽度从 600 毫米开始。空间紧张时请跳过本地模型。
+FormaMill 本身不含 AI 模型，也不需要 API 密钥。您已在使用的智能体通过 MCP 连接，读取打开的工程并提出修改，每项修改由您在 FormaMill 中批准。让 ChatGPT 教你点哪里，发本页链接就够了。
 
 <details>
-<summary>展开 Windows 模型设置、云 API 和客户端配对说明（LLM / MCP）</summary>
+<summary>展开 Windows 客户端配对说明（MCP）</summary>
 
-| 想做什么 | 选哪一种 | 需要准备 |
-| --- | --- | --- |
-| 在厂内电脑离线提问 | A 本地模型 | 本机模型服务和已下载的模型 |
-| 在 FormaMill 里调用云端模型 | B 云 API | 厂方授权、提供方 API 密钥和模型 ID |
-| 在外部助手里询问当前工程 | C 客户端配对 | 同机支持本地 MCP 的客户端 |
-
-### A · 本地模型，以 Ollama 为例
-
-1. 在这台电脑上单独安装 [Ollama](https://ollama.com/download/windows)，下载一个能输出 JSON 的本地对话模型并启动服务。在 PowerShell 输入 [`ollama list`](https://docs.ollama.com/cli)，记下 NAME 列的完整名称（包括冒号后的标签）。安装包不含模型。
-2. 在 FormaMill 打开 **设置 → 助手与连接… → 模型设置…**。提供方选 `ollama`，保留自动填入的端点。把上一步的名称填入 **模型 ID**。默认本机 Ollama 的 API 密钥留空，不用勾选私有网络。
-3. 规划模式先选 `json`，点 **测试并列出模型**。检查返回结果中 `checks` 的 `json` 是否为 `pass`，核对模型 ID 后保存。图片测试失败时，仍可试纯文字。支持工具调用可选 `tools`，只支持文本可试 `text`（仍需能返回 JSON）。
-4. 已有其他服务时，在下表选对应提供方，加载模型并启动其 API 服务。端口如有修改，请按实际值填写。
-
-| 提供方 | 默认本机端点 |
-| --- | --- |
-| `ollama` | `http://127.0.0.1:11434/v1/chat/completions` |
-| `lmstudio` | `http://127.0.0.1:1234/v1/chat/completions` |
-| `llamacpp` | `http://127.0.0.1:8080/v1/chat/completions` |
-
-### B · 云端 API，以 OpenAI 为例
-
-1. 先取得工厂许可。真实请求可能发送对话、工程上下文和附图。诊断使用合成数据，也可能产生费用。[ChatGPT 订阅与 API 分开计费](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)。
-2. 从 [OpenAI API 平台](https://platform.openai.com/api-keys) 获取项目密钥和有权限使用的模型 ID。只在软件的 **API 密钥** 栏输入密钥，不发到聊天、截图或 GitHub。
-3. 进入 **设置 → 助手与连接… → 模型设置…**，提供方选 `openai`，保留默认地址，填入模型 ID 和密钥。也可选 `anthropic`、`google`、`deepseek` 或 `kimi`，使用对应平台的密钥和模型 ID。切换提供方后记得更新模型 ID。
-4. 选择 `json`，点 **测试并列出模型**，按结果选择可用模式并保存。密钥存入 Windows 凭据管理器或 macOS 钥匙串。以后留空会复用密钥，要删除请点 **移除已存储的 API 密钥**。
-
-**验证 A 或 B**　先在测试结果中确认所选模式的检查通过（`text` 可查看 `stream` 测试）。部分简单指令可由内置规则处理，单看预览不能证明模型已连接。选中示例柜，按 **Ctrl + K**，输入“把选中的柜子加宽 50 毫米，只显示提议”，选择 **请助手提出这项修改**。检查宽度是否从 600 变为 650 毫米。先看预览，练习时可直接放弃提议。若只看到命令搜索，检查设置是否保存、状态栏是否仍显示“助手 · 未启用”。
-
-### C · 连接外部助手（MCP）
-
-1. 打开新的示例工程，进入 **设置 → 助手与连接… → 连接 AI 客户端…**。选择本机私有目录，首次请主动选 **只读**。保持工程打开。
+1. 打开新的示例工程，进入 **设置 → AI 客户端… → 连接 AI 客户端…**。选择本机私有目录，首次请主动选 **只读**。保持工程打开。
 2. 打开生成的 `FormaMill-connect-…` 文件夹。在支持本地 STDIO 的客户端中添加服务器，照抄 `codex-mcp.toml` 中的 `command`、每个 `args` 参数和可选的 `env`。用 [Codex](https://developers.openai.com/codex/mcp/) 时，可把完整的 `[mcp_servers.formamill]` 及相关配置合并到 `%USERPROFILE%\.codex\config.toml`，保留已有配置，避免重复添加同名项。Claude Code 可使用生成的 `claude-code.json`。
 3. 重新加载客户端，确认工具列表出现 FormaMill，再问“请读取 FormaMill 当前工程，告诉我柜体宽度，不做修改”。应能读到 **600 毫米**。只读仍可能把工程信息交给外部服务，先确认数据许可。
 4. 要编辑请重新配对，选 **读取并提议修改**，在 FormaMill 审核批准后让客户端继续提交。关闭工程或选择 **断开客户端** 后，旧配对失效。下次用新配置替换旧条目。
 
-普通网页聊天无法直接读取本机配对文件。若客户端没有本地 MCP 入口，请用 A 或 B。远程接入由管理员按[远程接入指南](docs/agent-remote.md) 配置 HTTPS 和 OAuth。不要公开配对文件或端口。更多操作见[设计助手指南](AI.md)和[客户端说明](docs/agent-clients.md)。
+普通网页聊天无法直接读取本机配对文件。远程接入由管理员按[远程接入指南](docs/agent-remote.md) 配置 HTTPS 和 OAuth。不要公开配对文件或端口。更多操作见[AI 客户端指南](AI.md)和[客户端说明](docs/agent-clients.md)。
 
-**连不上时**　连接被拒绝先查服务和端口。模型不存在就核对完整 ID。401/403 请检查密钥及权限，429 请检查额度或限速。只有模型列表并不能证明模型能完成提议，请用示例验证。
+**连不上时**　确认工程仍打开且已配对，重新加载客户端，检查是否出现 FormaMill 工具。若提示 `NOT_PAIRED` 或 `NOT_CONNECTED`，请重新配对并替换旧条目。
 
 </details>
 
-[设计助手指南](AI.md) · [模型设置](docs/agent-models.md) · [客户端配对](docs/agent-clients.md) · [效果图指南](docs/rendering.md)
+[AI 客户端指南](AI.md) · [客户端配对](docs/agent-clients.md) · [效果图指南](docs/rendering.md)
 
 ## 开发与验证
 

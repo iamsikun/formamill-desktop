@@ -1,22 +1,21 @@
-"""The assistant in the model (UI4): pinned requests, proposal markup, the review card, edit values, plans with
-steps, clarifications as choices, external clients approved (not applied), and one history in Activity.
+"""Proposals in the model (UI4): markup, the review card, edit values, steps, connected AI clients approved (not
+applied), and one history in Activity.
 
-The AssistantDock stays the owner of the service, Qt queue, conversation log and client pairing (ADR-002); this
-controller only changes how its state is shown. Approval still goes through ``Service.approve`` and the commit path,
-so ``tests/test_agent_security.py`` holds unchanged.
+The AssistantDock owns the service, Qt queue and client pairing (ADR-002); this controller only changes how its state
+is shown. Approval still goes through ``Service.approve`` and the commit path, so ``tests/test_agent_security.py``
+holds unchanged.
 """
 from __future__ import annotations
 
 from copy import deepcopy
 from uuid import uuid4
 
-from PySide6 import QtCore, QtGui, QtWidgets as Qt
+from PySide6 import QtCore, QtWidgets as Qt
 
 from ...agent_service import DRAFTS, LOCAL, ToolError
 from ...desktop_locale import chinese, language_code, ui_text
 from .. import activity as act
 from .. import proposals as pr
-from . import theme
 from .widgets import button_row, show_all, button, chip, clear, label
 
 
@@ -30,7 +29,6 @@ class AssistantController(QtCore.QObject):
         self.current = None         # the record shown in the review card
         self.log = act.ActivityLog()
         self.compare = False
-        self.task = None
         self._hooked = None
         self.ensure_hooked()
         self.timer = QtCore.QTimer(self, interval=700)
@@ -51,7 +49,6 @@ class AssistantController(QtCore.QObject):
         dock = self.dock
         if dock is not None and self._hooked is not dock:
             self._hooked = dock
-            self.log.load_conversation(dock.conversation.rows[-30:])
             self._hook(dock)
             self.shell.apply()          # the engineering assistant dock stays hidden outside engineering mode
         return dock
@@ -80,7 +77,7 @@ class AssistantController(QtCore.QObject):
         card = self.dock.cards.current if self.dock else None
         if not card or card.owner == LOCAL or getattr(self.current, "snapshot", None) == card.snapshot:
             return
-        if self.current and not self.current.receipt and not getattr(self.current, "answer", False):
+        if self.current and not self.current.receipt:
             return
         if card.kind == "proposal":
             self.add_external(card.owner, card.value)
@@ -88,9 +85,9 @@ class AssistantController(QtCore.QObject):
             from ..strings import S
             action, args = card.value
             rec = pr.Record(source="client", owner=card.owner, client=self.client_name(card.owner),
-                            summary=ui_text(f"action.{action}", n=args.get("drafts", DRAFTS)) if f"action.{action}" in S else action)
+                            summary=ui_text(f"action.{action}", n=args.get("drafts", DRAFTS), label=args.get("label", "")) if f"action.{action}" in S else action)
             rec.action = (action, args)
-            rec.pinned_revision = args["revision"]
+            rec.pinned_revision = args.get("revision")       # a new project has none yet
             if action == "render":
                 from ...render import describe
                 rec.summary += "\n" + describe(args.get("settings"), chinese())
@@ -100,116 +97,6 @@ class AssistantController(QtCore.QObject):
     def client_name(self, owner):
         names = getattr(self.dock, "client_names", {}) if self.dock else {}
         return names.get(owner) or ui_text("client.generic", id=owner[:6])
-
-    # ------------------------------------------------------------------ asking
-    def config(self):
-        return self.shell._assistant_config()
-
-    def ask(self, text_value, *, chips=("selection", "run", "revision"), extra_turns=()):
-        """Send a request pinned to the current revision and selection."""
-        if self.ensure_hooked() is None or not text_value.strip():
-            return
-        if self.config() is None:
-            raise ValueError(ui_text("pal.where.off"))
-        if self.task is not None:
-            raise ValueError(ui_text("assist.busy"))
-        dock = self.dock
-        binding, selection = dock.snapshot()
-        if "selection" not in chips:
-            selection = {"instances": [], "boards": []}
-        previous = list(extra_turns)
-        turns = [*previous, text_value]
-        rec = pr.Record(source="assistant", where=self._where(), pinned_revision=binding["revision"],
-                        pinned_selection=tuple(selection["instances"]),
-                        phase=ui_text("assist.reading", n=len(dock.service.host.read(dock.service.host.active())["instances"])))
-        rec.turns, rec.binding = turns, binding
-        self.log.add(act.Entry("ask", "you", text_value, revision=binding["revision"]))
-        dock.conversation.append("user", text=text_value, binding=binding)
-        self._show(rec)
-        self._run(rec, binding, selection, turns)
-
-    def _where(self):
-        cfg = self.config()
-        kind, provider = __import__("formamill.ui.state", fromlist=["x"]).assistant_state(cfg)
-        return provider or kind
-
-    def _run(self, rec, binding, selection, turns):
-        dock = self.dock
-        service = dock.service
-        from ...agent_providers import Provider
-        from ...design_agent import measurements, quick_plan, run_turn
-        summary = service.invoke("summary", {"document": binding["document"]})["data"]
-        review = service.invoke("review", {"document": binding["document"]})["data"]
-        p = service.host.read(service.host.active())
-        neighbors = {iid: {d: service._candidates(p, d, iid, selection) for d in ("left", "right")} for iid in p["instances"]}
-        context = {"summary": summary, "selection": selection, "review": review, "neighbors": neighbors}
-        cfg, language = self.config(), "zh" if chinese() else "en"
-
-        def plan(cancel):
-            quick = quick_plan(context, turns, language)
-            if quick is not None:
-                return quick, {"path": "built_in"}
-            return run_turn(Provider(cfg), context, turns, language=language, cancel=cancel, allow_shortcuts=False,
-                            limits=dock.limits)
-
-        from ...assistant_dock import Task
-        task = Task(self.shell.window, plan)
-        self.task = task
-
-        def done(result, error):
-            self.task = None
-            rec.phase = None
-            if error:
-                rec.question, rec.error = None, error
-                rec.summary = error
-                self.log.add(act.Entry("answer", "assistant", error))
-                rec.proposal = None
-                rec.failed = True
-            else:
-                self._finish(rec, result, turns, measurements(turns))
-            self.changed.emit()
-
-        task.completed.connect(done)
-        task.finished.connect(task.deleteLater)
-        rec.cancel = task.cancellation
-        task.start()
-
-    def _finish(self, rec, result, turns, allowed):
-        plan, evidence = result
-        dock, service = self.dock, self.service
-        dock.conversation.append(plan["status"], text=plan["message"], binding=rec.binding,
-                                 selection={"instances": list(rec.pinned_selection), "boards": []}, user_turns=turns,
-                                 evidence=evidence)
-        self.log.add(act.Entry("answer", "assistant", plan["message"]))
-        if plan["status"] == "render":
-            rec.answer, rec.summary = True, plan["message"]
-            self._close(rec)
-            from .render_view import show_studio
-            self.shell.guard(lambda: show_studio(self.shell.window, service, rec.binding, plan["settings"],
-                                                 auto_preview=evidence.get("path") == "built_in"))
-            return
-        if plan["status"] == "clarify":
-            rec.question = plan["message"]
-            rec.choices = tuple(pr.clarify_choices(plan["message"], turns, language_code()))
-            return
-        if plan["status"] != "propose":
-            rec.summary = plan["message"]
-            rec.answer = True
-            return
-        current = service.bind(service.host.active())
-        if current["revision"] != rec.binding["revision"] or current["document"] != rec.binding["document"]:
-            # Pinned: a later edit never retargets the request; it makes it out of date.
-            rec.stale_plan = plan["commands"]
-            rec.proposal = {"proposal": None, "binding": rec.binding, "change": {"fields": []}, "high_risk": []}
-            rec.forced_status = {"state": "out_of_date", "current_revision": current["revision"]}
-            return
-        proposal = service.preview_local(current, plan["commands"], measurements=allowed, turns=turns)
-        self._attach_proposal(rec, proposal)
-        rec.reason = plan["message"]
-        rec.steps = [{"command": c, "included": True} for c in plan["commands"]]
-        self.log.add(act.Entry("proposal", "assistant", rec.summary, proposal=proposal["proposal"],
-                               steps=[{"label": pr.summarize({"change": {"fields": []}}) or c["action"], "included": True}
-                                      for c in plan["commands"]]))
 
     def _attach_proposal(self, rec, proposal):
         rec.proposal = proposal
@@ -226,7 +113,7 @@ class AssistantController(QtCore.QObject):
         self._show(rec)
 
     def add_fix(self, commands, summary=None):
-        """A one-click fix opens as a proposal, the same review as the assistant's (section 5, point 6)."""
+        """A one-click fix opens as a proposal, the same review as an AI client's (section 5, point 6)."""
         service = self.service
         binding = service.bind(service.host.active())
         proposal = service.preview_local(binding, commands)
@@ -264,8 +151,6 @@ class AssistantController(QtCore.QObject):
         return rec.effects
 
     def card(self, rec):
-        if getattr(rec, "answer", False) or getattr(rec, "failed", False):
-            return None
         return pr.card(rec, self.status(rec), self.consequences(rec), language_code())
 
     def _show(self, rec):
@@ -305,15 +190,9 @@ class AssistantController(QtCore.QObject):
         rec = self.current
         if rec is None:
             return
-        getattr(self, f"_act_{key}")(rec, value) if key != "choose" else self._act_choose(rec, value)
+        getattr(self, f"_act_{key}")(rec, value)
         self.changed.emit()
         self.shell.context.schedule()
-
-    def _act_cancel(self, rec, _):
-        if getattr(rec, "cancel", None):
-            rec.cancel.set()
-        self.task = None
-        self._close(rec)
 
     def _act_apply(self, rec, _):
         value = rec.proposal
@@ -325,14 +204,11 @@ class AssistantController(QtCore.QObject):
         if not receipt["ok"]:
             raise ToolError(receipt["error"]["code"], receipt["error"]["message"])
         rec.receipt = receipt["data"]
-        self.dock.conversation.append("receipt", data=rec.receipt, confirmed_measurements=(
-            value["change"]["measurements"] if rec.receipt["application"] == "applied" else []))
         if rec.receipt.get("autosave") == "failed":
             record = self.shell.context.saves.record(self.shell.context.doc())
             rec.save_failure = (record.path or "", ui_text("assist.autosave_failed"))
             self.shell.saver.autosave_failed(self.shell.context.doc(), ui_text("assist.autosave_failed"))
-        who = "assistant_approved" if rec.source == "assistant" else "you"
-        self.log.add(act.Entry("receipt", who, rec.summary, revision=rec.receipt.get("after_revision")))
+        self.log.add(act.Entry("receipt", "you", rec.summary, revision=rec.receipt.get("after_revision")))
         self.clear_markup()
         self._drop_from_dock(value["proposal"])
 
@@ -374,9 +250,7 @@ class AssistantController(QtCore.QObject):
 
     def _act_reevaluate(self, rec, _):
         self._close(rec)
-        if getattr(rec, "turns", None):
-            self.ask(rec.turns[-1], extra_turns=rec.turns[:-1])
-        elif rec.steps:
+        if rec.steps:
             service = self.service
             proposal = service.preview_local(service.bind(service.host.active()), [s["command"] for s in rec.steps])
             new = pr.Record(source=rec.source, pinned_revision=proposal["binding"]["revision"])
@@ -416,17 +290,6 @@ class AssistantController(QtCore.QObject):
         self.shell.left.show()
         self.shell.show_activity()
 
-    def _act_edit_request(self, rec, _):
-        if getattr(self.shell, "palette", None):
-            self.shell.palette.open(ask=True, text=(getattr(rec, "turns", None) or [""])[-1])
-        self._close(rec)
-
-    def _act_choose(self, rec, value):
-        label_text, appended = value
-        self._close(rec)
-        turns = getattr(rec, "turns", [])
-        self.ask(appended, extra_turns=turns)
-
     def _close(self, rec):
         if self.current is rec:
             self.current = None
@@ -446,7 +309,7 @@ class AssistantController(QtCore.QObject):
 
     # ------------------------------------------------------------------ edits and steps
     def revise(self, rec, commands, *, edited):
-        new = self.service.repreview(rec.proposal["proposal"], commands, edited=edited)
+        new = self.service.repreview(rec.proposal["proposal"], commands)
         rec.effects = None
         steps = rec.steps
         self._attach_proposal(rec, new)
@@ -537,19 +400,11 @@ class ReviewCard(Qt.QFrame):
             else:
                 self.layout_.addWidget(label(view["title"], "section", wrap=True))
         if view["body"]:
-            body = label(view["body"], "sub", wrap=True)
-            body.setProperty("user_data", view["state"] == "needs_detail")   # the model's own question
-            self.layout_.addWidget(body)
+            self.layout_.addWidget(label(view["body"], "sub", wrap=True))
         for line in view["effects"]:
             self.layout_.addWidget(label(line, "hint", wrap=True))
         if view["high_risk"]:
             self.layout_.addWidget(label(view["high_risk"], None, "warn", wrap=True))
-        if view["state"] == "working":
-            bar = Qt.QProgressBar()
-            bar.setRange(0, 0)
-            bar.setFixedHeight(3)
-            bar.setTextVisible(False)
-            self.layout_.addWidget(bar)
         if view["state"] == "ready" and rec.source != "client":
             switch = Qt.QHBoxLayout()
             from .widgets import Segmented
@@ -569,13 +424,9 @@ class ReviewCard(Qt.QFrame):
                 self.layout_.addWidget(box)
         buttons = []
         for i, (key, text_value) in enumerate(view["actions"]):
-            value = None
-            if key == "choose":
-                value = text_value
-                text_value = text_value[0]
             b = button(text_value, primary=(i == 0 and view["primary"] is not None) or key == "approve")
-            b.setObjectName(f"FMReview_{key}" if key != "choose" else f"FMReview_choose_{i}")
-            b.clicked.connect(lambda _=False, k=key, v=value: self.shell.guard(lambda: self.controller.act(k, v)))
+            b.setObjectName(f"FMReview_{key}")
+            b.clicked.connect(lambda _=False, k=key: self.shell.guard(lambda: self.controller.act(k)))
             buttons.append(b)
         m = self.layout_.contentsMargins()
         self.layout_.addLayout(button_row(buttons, self.width() - m.left() - m.right()))

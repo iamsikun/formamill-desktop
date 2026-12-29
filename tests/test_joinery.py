@@ -106,8 +106,8 @@ def test_mirrored_cabinet_drilling_is_the_world_reflection(family, kw, turn):
 
 def test_hinges_cups_and_plates():
     """Wall cabinet, 2 doors, 720 high, 2 mm gaps: door height 716 takes 2 hinges (table: <= 900 mm). Cups 22.5 mm
-    from the hinge edge on the inside (back) face, 100 mm from each end; plates on the side panel 37 and 69 mm
-    from the front at the cup heights."""
+    from the hinge edge on the inside (back) face, 100 mm from each end; cross plates on the side panel, both holes
+    37 mm from the front and 16 mm above and below the cup height."""
     c = compile_project(cabinet("wall", 800, 320, 720, doors=2))
     door1 = {(o["at"][0], o["at"][1]) for o in c["operations"]
              if o["part_id"] == "m/door-1" and o.get("generated") == "hinge-cup"}
@@ -120,9 +120,29 @@ def test_hinges_cups_and_plates():
     plates = {(o["at"][0], o["at"][1]) for o in c["operations"]
               if o["part_id"] == "m/side-L" and o.get("generated") == "hinge-plate"}
     # cup world z = gap 2 + 100 = 102 and 2 + 616 = 618; side-L local x = 720 - z
-    assert plates == {(618000, 37000), (618000, 69000), (102000, 37000), (102000, 69000)}
+    assert plates == {(618000 - 16000, 37000), (618000 + 16000, 37000), (102000 - 16000, 37000), (102000 + 16000, 37000)}
     tall = compile_project(cabinet("wardrobe", 900, 600, 2200, doors=2))
     assert sum(1 for o in tall["operations"] if o["part_id"] == "m/door-1" and o.get("generated") == "hinge-cup") == 4
+
+
+@pytest.mark.parametrize("plate, setback", [("cross", 37_000), ("inline", 21_000)])
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("family, h", [("wall", 720), ("wardrobe", 2200)])
+def test_hinge_plate_holes_follow_the_plate_and_stay_on_the_hinge(plate, setback, mirror, family, h):
+    """A cross plate has its holes one above the other, centred on the cup; an inline plate has them one behind the
+    other at the cup height."""
+    p = cabinet(family, 900, 600, h, doors=2, mirror=mirror)
+    p["joinery"]["overrides"] = {"hinge_plate": plate, "hinge_plate_setback": setback}
+    c = compile_project(p)
+    rows = {r["part_id"]: r for r in c["parts"]}
+    cups = sorted({_op_point(rows[o["part_id"]], o)[2] for o in c["operations"] if o.get("generated") == "hinge-cup"})
+    for side in ("m/side-L", "m/side-R"):
+        holes = {_op_point(rows[side], o)[1:] for o in c["operations"]
+                 if o["part_id"] == side and o.get("generated") == "hinge-plate"}
+        expected = ({(37_000, z + dz) for z in cups for dz in (-16_000, 16_000)} if plate == "cross"
+                    else {(y, z) for z in cups for y in (21_000, 53_000)})
+        assert holes == expected
+    assert not [o for o in c["operations"] if o["validation_errors"]]
 
 
 def test_slides_pair_side_and_box_holes():
@@ -181,6 +201,7 @@ def test_joints_and_purchasing_lines():
     ({"rules": "REF_CONNECT_1", "overrides": {"cam_depth": -1}}, "positive"),
     ({"rules": "REF_CONNECT_1", "overrides": {"glue": 1}}, "Unknown joinery override"),
     ({"rules": "REF_CONNECT_1", "overrides": {"connector": "nail"}}, "Connector"),
+    ({"rules": "REF_CONNECT_1", "overrides": {"hinge_plate": "wing"}}, "Hinge plate"),
 ])
 def test_bad_joinery_specs(spec, message):
     p = cabinet()

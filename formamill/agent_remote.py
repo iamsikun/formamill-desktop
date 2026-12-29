@@ -24,8 +24,8 @@ import time
 from urllib.parse import urlsplit
 
 
-MAX_REQUEST = 512 * 1024
-MAX_RESULT = 8 * 1024 * 1024
+MAX_REQUEST = 4 * 1024 * 1024
+MAX_RESULT = 16 * 1024 * 1024
 READ = "formamill:read"
 WRITE = "formamill:write"
 ARTIFACTS = "formamill:artifacts"

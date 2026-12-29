@@ -24,7 +24,6 @@ add({
     "start.today": ("Today {time}", "今天 {time}", "今天 {time}"),
     "start.new.empty": ("Empty room", "空房间", "空房間"),
     "start.new.template": ("From a room template…", "使用房间模板…", "使用房間範本…"),
-    "start.new.draft": ("Draft from notes or photos…", "从笔记或照片起草…", "從筆記或照片起草…"),
     "start.new.skp": ("Open SketchUp reference…", "打开 SketchUp 参考…", "開啟 SketchUp 參考…"),
     "start.new.dxf": ("Import one DXF panel…", "导入 DXF 单板…", "匯入 DXF 單板…"),
     "start.new.skp_photos": ("Photograph SketchUp file…", "拍摄 SketchUp 文件…", "拍攝 SketchUp 檔案…"),
@@ -44,8 +43,6 @@ add({
     "start.empty.model": ("This project has no cabinets yet.", "此工程还没有柜体。", "此工程還沒有櫃體。"),
     "start.empty.insert": ("Insert cabinet", "插入柜体", "插入櫃體"),
     "start.empty.reference": ("Open reference", "打开参考", "開啟參考"),
-    "brief.notes": ("Paste or type the customer's notes. The assistant drafts cabinets as a proposal for you to review.",
-                    "粘贴或输入客户说明。助手会起草柜体，作为提议供您审阅。", "貼上或輸入客戶說明。助手會起草櫃體，作為提議供您審閱。"),
 })
 
 
