@@ -1,10 +1,10 @@
 # FormaMill for furniture design
 
-[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5) · [Troubleshooting](#help) · [Connect an assistant](#llm)
+[简体中文](README.md) · English · [Downloads](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) · [Troubleshooting](#help) · [Connect an assistant](#llm)
 
 Design cabinets, change dimensions, render a view and export reference lists. Start with a **600 mm** sample cabinet. FreeCAD is included. After downloading, you can practice offline without an account, coding tools or an AI key.
 
-**Portable preview · Windows v0.1.0-preview5 · Mac v0.1.0-preview5** For design and review only. Never send these files directly to machinery.
+**Portable preview · Windows v0.1.0-preview6 · Mac v0.1.0-preview6** For design and review only. Never send these files directly to machinery.
 
 **[Low on space or already have a USB drive?](#usb)** · [Choose a download](#choose) · [Try the sample](#sample)
 
@@ -28,13 +28,13 @@ If ChatGPT cannot read the link, paste the sections from “Choose a download”
 
 | Your computer | Download one file | Next step |
 | --- | --- | --- |
-| Windows 10 or 11, little room on C: | [Windows portable ZIP · ~273 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview5/FormaMill-0.1.0-Windows-x64-portable.zip) | [Use a second drive or USB drive](#usb) |
-| Windows 10 or 11, plenty of room | [Same Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview5/FormaMill-0.1.0-Windows-x64-portable.zip) | [Open on this PC](#windows) |
-| Mac with Apple silicon | [Mac disk image · ~226 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview5/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [Open on Mac](#mac) |
+| Windows 10 or 11, little room on C: | [Windows portable ZIP · ~266 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview6/FormaMill-0.1.0-Windows-x64-portable.zip) | [Use a second drive or USB drive](#usb) |
+| Windows 10 or 11, plenty of room | [Same Windows ZIP](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview6/FormaMill-0.1.0-Windows-x64-portable.zip) | [Open on this PC](#windows) |
+| Mac with Apple silicon | [Mac disk image · ~216 MiB](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview6/FormaMill-0.1.0-macOS-arm64-portable.dmg) | [Open on Mac](#mac) |
 
 **Windows** Press **Windows key + I**, then **System → About**. Under **System type**, look for **64-bit operating system, x64-based processor**. For Windows 10, check **Version** under **Windows specifications**. Try version **1809 or later**, including 22H2. Press **Windows key + E** and choose **This PC** to see free space under each drive.
 
-**Mac** Use macOS 13 or later. Open ** → About This Mac**. Look for an Apple M-series chip. This release does not target Intel Macs, 32-bit Windows or Windows on ARM.
+**Mac** Use macOS 14 or later. Open ** → About This Mac**. Look for an Apple M-series chip. This release does not target Intel Macs, 32-bit Windows or Windows on ARM.
 
 The Mac version was tested on an Apple silicon Mac mini. The Windows version passed automated tests on one Windows 11 PC, including editing, saving, exporting and rendering. **It has yet to run on Windows 10 or an older PC.** Try the sample first. Download from `iamsikun/formamill-desktop`. The green **Code** button and **Source code** links are for developers. If a security warning blocks you, [stop and check the download](#help).
 
@@ -59,13 +59,13 @@ In this example, temporary files go in `E:\FormaMill-Data\Temp` and exports in `
 
 Allow **2 GB** for setup. Right-click the Windows ZIP → **Extract All…**. Choose an empty folder you can write to, such as `D:\FM`. Open the extracted folder and double-click **`Launch-FormaMill.cmd`**. The first launch tries to add shortcuts to the desktop and Start menu. You can always reopen the same launcher. [Try the sample](#sample)
 
-The extracted app takes about 630 MB. To bring that down to about 290 MB on an NTFS drive, open it with **`Launch-Low-Space.cmd`** instead, as in [step 3 above](#usb). Once your saved sample reopens, you can delete the ZIP.
+The extracted app takes about 630 MB. To bring that down to about 280 MB on an NTFS drive, open it with **`Launch-Low-Space.cmd`** instead, as in [step 3 above](#usb). Once your saved sample reopens, you can delete the ZIP.
 
 <a id="mac"></a>
 
 ## Open on Mac
 
-Allow **2 GB** for setup. The installed app takes about 720 MB. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** and drag **FormaMill** to **Applications**. Once copying finishes, eject the disk image. Open **FormaMill** from Applications and [try the sample](#sample). This preview has no Apple notarization ticket. If macOS blocks it, keep protections enabled and [check the download](#help).
+Allow **2 GB** for setup. The installed app takes about 690 MB. Open **`FormaMill-0.1.0-macOS-arm64-portable.dmg`** and drag **FormaMill** to **Applications**. Once copying finishes, eject the disk image. Open **FormaMill** from Applications and [try the sample](#sample). This preview has no Apple notarization ticket. If macOS blocks it, keep protections enabled and [check the download](#help).
 
 <a id="sample"></a>
 
@@ -90,19 +90,21 @@ Allow **2 GB** for setup. The installed app takes about 720 MB. Open **`FormaMil
 
 ![The 650 mm practice cabinet with a single shelf](docs/manual/img/practice-650.jpg)
 
+**Want a customer to walk through it?** In the render window choose **Explore → Tour for a customer…**. You get one HTML file. In a browser, people can walk around the room and change the lights and finishes. They can send their choices back, and you decide whether to use them. If you only have a SketchUp file, choose **Photograph SketchUp file…** on the start page to take photos or make a tour. Walking needs a working graphics card on the PC that makes the file. Without one, the file holds photos only. The [rendering guide](docs/rendering.md#客户漫游) (in Chinese) covers opening tours on an iPhone and what to check before sending one.
+
 <a id="help"></a>
 
 ## Troubleshooting
 
 | What you see | What to do |
 | --- | --- |
-| Missing download | Open the page for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5) and expand **Assets**. Look for the name ending in `Windows-x64-portable.zip` or `macOS-arm64-portable.dmg`. |
+| Missing download | Open the page for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) and expand **Assets**. Look for the name ending in `Windows-x64-portable.zip` or `macOS-arm64-portable.dmg`. |
 | Only `Install-FormaMill.cmd` or `FormaMill-Windows-x64.zip` | These belong to the older installer. Even when started from USB it uses the system drive. Keep your projects and get the portable download above. |
 | Missing launcher or FreeCAD | Extract the whole ZIP. The launcher should be next to `engine`, `root` and `site`. Keep these together and run from the extracted folder. |
 | `Compressing the app folder to save space` stays on screen | This is normal the first time. Keep the window open and wait for the app. An older PC can take several minutes. |
 | `FormaMill needs Windows 10 version 1809 or later` | This Windows version is too old. Run Windows Update and try again, or use another PC. |
 | Disk full or unable to create a folder | Check space and write access on the destination drive. Try a new empty folder. Keep the original drawings. |
-| Security block, corrupted file or checksum mismatch | Stop. Ask a trusted technician to check the source and checksums for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview5/SHA256SUMS.txt)) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview5/SHA256SUMS.txt)). Keep system protections enabled. |
+| Security block, corrupted file or checksum mismatch | Stop. Ask a trusted technician to check the source and checksums for [Windows](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview6/SHA256SUMS.txt)) or [Mac](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6) ([SHA-256](https://github.com/iamsikun/formamill-desktop/releases/download/v0.1.0-preview6/SHA256SUMS.txt)). Keep system protections enabled. |
 | No size fields | Choose **Design** at the top and single-click the cabinet. If needed, choose **Settings → Reset workspace**. |
 | Save failed | Leave the project open. Click its name at the top → **Save As…**. Pick a writable drive with enough space and use a new filename. |
 

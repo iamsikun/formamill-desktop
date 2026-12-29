@@ -1,12 +1,12 @@
 # FormaMill portable previews
 
-[中文使用说明](../README.md) · [English setup](../README.en.md) · [Preview 5 release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview5)
+[中文使用说明](../README.md) · [English setup](../README.en.md) · [Preview 6 release](https://github.com/iamsikun/formamill-desktop/releases/tag/v0.1.0-preview6)
 
-Both downloads are Preview 5, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview5). Preview 5 changes how the Mac app is packaged. The design features are those of Preview 4.
+Both downloads are Preview 6, built from [its tag](https://github.com/iamsikun/formamill-desktop/tree/v0.1.0-preview6). Preview 6 adds tours a customer can walk through and photos of SketchUp files. The Mac app now needs macOS 14.
 Each includes FreeCAD 1.1.4, the matching Python runtime, the renderer, an illustrated manual, licenses, a source offer and a build record in `metadata/build-info.json`.
 Use the **SHA256SUMS.txt attached to each release** to check its file.
 
-Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 December 2026, which gave its commits new IDs. The package names the earlier one; the files are the same:
+Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 December 2026, which gave its commits new IDs. Preview 6 was built afterwards and names its own tag's commit. Preview 5 names the earlier ID; the files are the same:
 
 | Package | Commit named in the package | Same files in this repository |
 | --- | --- | --- |
@@ -16,8 +16,8 @@ Previews 1 to 4 are no longer offered. The repository history was rebuilt on 28 
 
 | Package | Download | Unpacked | Test coverage |
 | --- | ---: | ---: | --- |
-| Windows x64, Preview 5 | 286 MB | 631 MB in 4,410 files, or 290 MB once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
-| Apple silicon Mac, Preview 5 | 237 MB | 718 MB in 4,687 files | Tested on an Apple silicon Mac mini. The launcher declares macOS 13 as its minimum. Older macOS versions have not been tested. |
+| Windows x64, Preview 6 | 279 MB | 626 MB in 4,504 files, or 277 MB once compressed | Automated acceptance workflow on one Windows 11 PC. Windows 10 version 1809 or later is a trial target. |
+| Apple silicon Mac, Preview 6 | 226 MB | 692 MB in 4,699 files | Tested on an Apple silicon Mac mini. The launcher declares macOS 14 as its minimum. Older macOS versions have not been tested. |
 
 - Both systems use NumPy 2.3.5, on Windows to retain the older [CPU baseline](https://numpy.org/doc/stable/release/2.4.0-notes.html#modulate-dispatched-x86-cpu-features). See the [Qt 6.8 platform matrix](https://doc.qt.io/qt-6.8/supported-platforms.html) for the Windows version target. Other dependencies, graphics drivers and older CPUs can still affect compatibility.
 - Space on disk varies with the drive's allocation unit size. Budget 2 GB free for the Windows download and extraction, plus room for projects. Avoid reformatting drives that contain files.
@@ -37,7 +37,7 @@ Up to Preview 4 they were packaged differently: Windows shipped a reduced engine
 - The app folders match: `engine/`, `site/` and `root/`, inside `FormaMill.app/Contents/Resources` on a Mac.
 - Tests fail if the two systems would ship different contents or library versions.
 
-What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS). Preview 5 ships the Metal files without using them.
+What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS).
 
 | macOS package | Preview 4 | Preview 5 |
 | --- | ---: | ---: |
@@ -51,11 +51,9 @@ The start and memory rows were measured on the Mac mini with the same FormaMill 
 
 Every native engine file keeps the FreeCAD project's own signature, and the release check verifies each one. It also starts the assistant connection and the renderer from the finished disk image. `--full-engine` still builds the complete engine for either system.
 
-### After Preview 5
+### Since Preview 6
 
-These changes are in the source and not yet in a release:
-
-- The Mac app needs macOS 14. From that version NumPy uses Apple's own maths library. The NumPy 2.3.5 build for older systems, which Preview 5 ships, multiplies single precision numbers wrongly on an Apple M6, without an error. Most of FormaMill's own calculations use double precision, which is right.
+- The Mac app needs macOS 14. From that version NumPy uses Apple's own maths library. The NumPy 2.3.5 build for older systems, which Preview 5 shipped, multiplies single precision numbers wrongly on an Apple M6, without an error. Most of FormaMill's own calculations use double precision, which is right.
 - Photos use the graphics chip. Mitsuba then writes a little machine code for itself, which macOS forbids FreeCAD's signed Python. `photo-python` is a copy of that Python, signed with the FormaMill app and allowed to do so. Only the photo worker uses it. FreeCAD's own files are unchanged.
 - The release check starts the photo worker from the finished disk image, loads a sky and multiplies two small matrices.
 
@@ -73,9 +71,18 @@ These changes are in the source and not yet in a release:
 - On both systems, CAD tools mode no longer offers FEM, CAM, BIM, OpenSCAD, Robot, Reverse Engineering, the Addon Manager or the web browser. The shaft-calculation wizard in Part Design needs the plotting library and is also gone. Macros that import matplotlib, SciPy, pandas or VTK need the full build: add `--full-engine` to the packaging command.
 - Every kept `.dll`, `.pyd` and `.exe` is byte-for-byte upstream. `metadata/slim-package.json` lists them with SHA-256 digests, and the release check compares each one and confirms that every DLL they load is in the package or part of Windows.
 - Python modules ship compiled, in a form that does not depend on file times. Preview 2 carried bytecode that any ZIP extraction invalidates, so each start compiled the engine's Python code again.
+- Preview 6 is a little smaller again: see [Space and compatibility](#space-and-compatibility).
 - `Launch-Low-Space.cmd` asks Windows to compress the app folder once with `compact /exe:lzx`. On drives that are not NTFS nothing changes. Undo it with `compact /u /s /exe:lzx` inside the folder.
 
 Checked on Windows 11 from a freshly extracted ZIP, in a folder whose name has a space and Chinese characters: the packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passes through `Launch-FormaMill.cmd` and through `Launch-Low-Space.cmd`, before and after the folder is compressed. The app ran without a visible desktop. Windows 10 and older graphics hardware are untested.
+
+## Verification of Preview 6
+
+- 937 tests passed on the Mac mini and 6 were skipped. On one Windows 11 PC 931 passed and 12 were skipped.
+- Both packages were built from the official FreeCAD 1.1.4 downloads and passed the release check against the same clean source commit.
+- The packaged acceptance workflow (start, edit, undo and redo, save and reopen, export, SKP import, render) passed on the Mac mini and on the Windows 11 PC, there from a folder whose name has a space and Chinese characters.
+- In both packaged apps the new windows made a tour, a page for a phone, the nine looks, a photo to relight and photos of a SketchUp file.
+- The page for a phone was opened on the same computer only. It has not been tried on a real iPhone or Android phone. Older macOS versions, other Macs, Windows 10 and older PCs are untested.
 
 ## Verification of Preview 5
 
