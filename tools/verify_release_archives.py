@@ -188,6 +188,10 @@ def verify_macos_helpers(app):
                 "mitsuba.set_variant('scalar_rgb'); pyoidn.Device()")
         subprocess.run([str(folder / "worker"), "-c", code], check=True, timeout=120,
                        env={**env, "FORMAMILL_RUNTIME": str(folder / "engine")})
+        # A sky makes Mitsuba write machine code for itself. The photo worker must be allowed to.
+        with tempfile.TemporaryDirectory() as temporary:
+            subprocess.run([str(folder / "worker"), "-m", "formamill.render.device"], check=True, timeout=120,
+                           cwd=temporary, env={**env, "FORMAMILL_RUNTIME": str(folder / "engine")})
 
 
 def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, portable=False):
@@ -231,7 +235,7 @@ def verify(base, platform, *, assistant=False, allow_dirty=False, commit=None, p
                           "docs/licenses/OIDN-THIRD-PARTY.txt"):
                 assert archive.read(root + "root/" + local) == (repo / local).read_bytes(), local
         render = Path(__file__).resolve().parents[1] / "formamill" / "render"
-        for original in [*render.glob("*.py"), *(render / "assets").glob("*")]:
+        for original in [*render.rglob("*.py"), *render.rglob("*.html"), *render.rglob("*.js"), *(render / "assets").glob("*")]:
             if original.is_file():
                 entry = root + "root/formamill/render/" + original.relative_to(render).as_posix()
                 assert entry in paths and sha256(archive.read(entry)).digest() == sha256(original.read_bytes()).digest(), entry

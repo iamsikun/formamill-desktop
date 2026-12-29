@@ -8,6 +8,10 @@ from functools import lru_cache
 from itertools import chain, zip_longest
 from operator import itemgetter
 
+from .libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
+
 import qrcode
 from qrcode import base, util
 

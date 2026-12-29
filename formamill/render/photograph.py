@@ -1,8 +1,8 @@
-"""Photograph a SketchUp file: small pictures of every saved scene, full photos, or one living HTML file.
+"""Photograph a SketchUp file: small pictures of every saved scene, full photos, one living HTML file, or a tour to walk through.
 
     python -m formamill.render.photograph model.skp output --cache folder --job job.json
 
-The job is JSON: {"mode": "thumbnails" | "photos" | "living", "scenes": [0, 3], "quality": "standard", ...}.
+The job is JSON: {"mode": "thumbnails" | "photos" | "living" | "tour", "scenes": [0, 3], "quality": "standard", ...}.
 Pictures only. Nothing read here becomes a cabinet, a cut list or a price.
 """
 from __future__ import annotations
@@ -14,13 +14,17 @@ from pathlib import Path
 import sys
 import time
 
+from ..libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
+
 import numpy as np
 from PIL import Image
 
 from ..agent_commands import BOOL, array, check, choices, number, record
 from ..domain import DesignError, digest
 
-MODES = ("thumbnails", "photos", "living")
+MODES = ("thumbnails", "photos", "living", "tour")
 WIDTHS = {"draft": 960, "standard": 1920, "fine": 3840}
 SHAPES = {"16:9": 16 / 9, "3:2": 3 / 2, "4:3": 4 / 3, "1:1": 1., "4:5": 4 / 5, "9:16": 9 / 16}
 TEXT = {"type": "string", "maxLength": 200}
@@ -31,7 +35,8 @@ SCHEMA = record({"mode": choices(*MODES)}, {
     "lights": record({}, {k: BOOL for k in ("daylight", "ceiling", "cabinet", "file")}),
     "strength": record({}, {k: number(0, 3, "number") for k in ("daylight", "ceiling", "cabinet", "file")}),
     "materials": {"type": "object", "additionalProperties": TEXT},
-    "repaint": array(TEXT, 0, 3), "names": BOOL, "title": TEXT, "language": choices("zh", "zh-Hant", "en"),
+    "repaint": array(TEXT, 0, 3), "names": BOOL, "title": TEXT, "folder": BOOL, "auto": BOOL, "offer": {"type": "object"},
+    "places": {"type": "array", "maxItems": 12, "items": {"type": "object"}}, "language": choices("zh", "zh-Hant", "en"),
 })
 DEFAULTS = {"quality": "standard", "aspect": "16:9", "exposure": 0, "tone": "photo", "floor": "planks", "ceiling": True,
             "lights": {}, "strength": {}, "materials": {}, "repaint": [], "names": False, "language": "zh", "rooms": []}
@@ -85,7 +90,7 @@ def run(source, output, spec, cache, *, device="auto"):
     print("progress staging", flush=True)
     stage, objects, pages = prepare(scene, spec)
     chosen = [pages[i] for i in spec.get("scenes", range(len(pages))) if i < len(pages)]
-    if not chosen and not spec["rooms"]:
+    if not chosen and not spec["rooms"] and spec["mode"] != "tour":
         raise DesignError("Choose at least one scene.")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -101,7 +106,11 @@ def run(source, output, spec, cache, *, device="auto"):
         manifest["files"].append({"name": name, "sha256": sha256(path.read_bytes()).hexdigest()})
         print(f"file {name}", flush=True)
 
-    if spec["mode"] == "living":
+    if spec["mode"] == "tour":
+        manifest["contents"] = _tour(stage, objects, pages, spec, output, scene.folder)
+        for path in sorted(p for p in output.rglob("*") if p.is_file()):
+            manifest["files"].append({"name": path.relative_to(output).as_posix(), "sha256": sha256(path.read_bytes()).hexdigest()})
+    elif spec["mode"] == "living":
         from . import living
         targets = _targets(stage, spec)
         looks = [{**p, "name": p["name"]} for p in chosen]
@@ -138,6 +147,19 @@ def run(source, output, spec, cache, *, device="auto"):
     return manifest
 
 
+def _tour(stage, objects, pages, spec, output, cache):
+    """Ticked scenes are the places to stop. With ``auto``, or none ticked, good places are found."""
+    from .tour import make, story
+    from .tour.space import from_sketch
+
+    places = spec.get("places") or ([] if spec.get("auto") else [{"scene": n} for n in spec.get("scenes", [])[:story.MAX_PLACES]])
+    words = story.story({"title": spec.get("title", ""), "language": spec["language"], "places": places, "names": False})
+    space = from_sketch(stage, objects, pages, _targets(stage, spec))
+    key = [stage.scene.folder.name, {k: spec[k] for k in ("floor", "ceiling", "lights", "materials", "strength")}]
+    return make.tour(space, words, dict(enumerate(pages)), output, offer=spec.get("offer"), cache=cache, key=key, quality=spec["quality"], exposure=spec["exposure"],
+                     folder=spec.get("folder", False))
+
+
 def _materials(stage):
     """Materials by how much surface they cover, with the kind we guessed. A person can correct the list."""
     from .guess import kind
@@ -168,24 +190,29 @@ def _plain_label(name, number, zh):
     return f"{words.get(kind(name), ('Finish', '材质'))[zh]} {number}"
 
 
-def _targets(stage, spec):
-    """Materials a customer may repaint, by name. ``floor`` is the floor we added."""
+def targets(materials, names, language="zh", show_names=False):
+    """What a customer may repaint, from rows of ``_materials``. ``floor`` is the floor we added."""
     from . import living
     from .offer import PICTURED
-    zh, known = spec["language"] != "en", {m["name"]: m for m in _materials(stage)}
-    index = {m["name"]: i for i, m in enumerate(stage.scene.info["materials"])}
-    result = []
-    for number, name in enumerate(spec["repaint"], 1):
-        if name == "floor" and stage.floor is not None:
+    zh, known, result = language != "en", {m["name"]: m for m in materials}, []
+    for number, name in enumerate(names, 1):
+        if name == "floor":
             row = {"color": PICTURED["planks"], "picture": True}
-            result.append({"id": "floor", "label": "地板" if zh else "Floor"})
+            text = "地板" if zh else "Floor"
         elif name in known and not known[name]["glass"]:
             row = known[name]
-            result.append({"id": index[name], "label": name if spec["names"] else _plain_label(name, number, zh)})
+            text = name if show_names else _plain_label(name, number, zh)
         else:
             raise DesignError(f"This file has no surface called {name}.")
-        result[-1].update(swatch=row["color"], choices=living.default_choices(row["picture"], zh))
+        result.append({"id": name, "label": text, "swatch": row["color"], "choices": living.default_choices(row["picture"], zh)})
     return result
+
+
+def _targets(stage, spec):
+    if "floor" in spec["repaint"] and stage.floor is None:
+        raise DesignError("This file already has a floor.")
+    index = {m["name"]: i for i, m in enumerate(stage.scene.info["materials"])}
+    return [{**t, "id": index.get(t["id"], t["id"])} for t in targets(_materials(stage), spec["repaint"], spec["language"], spec["names"])]
 
 
 def main(argv=None):

@@ -6,6 +6,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ...libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
+
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets as Qt
 

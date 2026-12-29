@@ -11,19 +11,33 @@ PAINTED = "#%02x%02x%02x" % ((round(255 * (1.055 * WHITE ** (1 / 2.4) - .055)),)
 
 
 class BoardStage:
-    def __init__(self, compiled, recipe, sample=None, artwork=None):
+    def __init__(self, compiled, recipe, sample=None, artwork=None, *, closed=False):
         from . import boards, room
         self.compiled, self.recipe = compiled, settings(recipe, compiled, local=True)
-        self.sample, self.artwork = sample, artwork
+        self.sample, self.artwork, self.closed = sample, artwork, closed
         rows = boards(compiled)
         from .aisle import find_aisle
         aisle = find_aisle(rows) if "focus" not in self.recipe else None
         self.layout = Layout(rows, self.recipe.get("focus"), self.recipe["isolate"], self.recipe.get("canvas_view"), aisle,
                              [r for r in compiled.get("visual", {}).get("placements", []) if r["part"] == "leg"])
+        if closed and not (self.recipe["preset"] != "studio" and compiled.get("visual", {}).get("staging", {}).get("room")):
+            self._furnish_room()
         self.source = self._scene()
         self.rows = {r["part_id"]: r for r in self.layout.rows}
         self.names = {k: v.get("label", k) for k, v in compiled.get("instances", {}).items()}
         self.room = room.of(self.source)
+
+    def _furnish_room(self):
+        """A plain room with space to walk, for a design that has none of its own. The project does not change."""
+        w, d, h = self.layout.span
+        width, depth, height = w + 2.6, d + 3.4, max(2.6, h + .25)
+        plain = {"width": round(width * 1e6), "depth": round(depth * 1e6), "height": round(height * 1e6),
+                 "openings": [{"wall": self.recipe["key"], "kind": "window", "at": 1_300_000, "size": [1_600_000, 1_400_000], "sill": 900_000}]}
+        visual = self.compiled.get("visual", {})
+        own = visual.get("staging", {}).get("room", {})
+        self.compiled = {**self.compiled, "visual": {"look": {}, "placements": [], **visual, "staging": {**visual.get("staging", {}), "room": own or plain}}}
+        if self.recipe["preset"] == "studio":
+            self.recipe = {**self.recipe, "preset": "daylight"}
 
     def _scene(self, finishes=(), without=()):
         changed = {f["target"] for f in finishes}
@@ -32,6 +46,7 @@ class BoardStage:
             inside = {k for r in self.layout.rows if slot(r) in changed for k in (r["part_id"], r["module_id"], r["material"])}
             recipe["finishes"] = [f for f in recipe["finishes"] if f["target"] in changed or f["target"] not in inside]
         scene = Scene(self.layout, recipe, self.compiled, self.artwork, self.sample, without=without)
+        scene.closed = self.closed
         stage(scene)
         scene.build()
         return scene

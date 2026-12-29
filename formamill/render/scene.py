@@ -29,6 +29,7 @@ class Scene:
         self.ceiling = {}
         self.trusses = []
         self.walls = {}                  # the project's own room, one entry per wall
+        self.closed = False              # a tour also needs the wall behind the photographer
         self.loft = (recipe["preset"] == "loft" and recipe["decor"] and
                      layout.span[0] >= 1.65 and layout.span[2] > 1.6)
         self.ceiling_height = layout.span[2] + (1.2 if self.loft else .255)

@@ -1,4 +1,4 @@
-"""What a customer may change in a shared photo, and how their answer comes back as ordinary commands.
+"""What a customer may change in a shared file, and how their answer and notes come back.
 
 The offer is signed with a key that never leaves this computer. A returned file can only pick from that offer, so an
 edited or invented file is refused. No renderer and no Qt here.
@@ -9,6 +9,7 @@ from collections import Counter
 from hashlib import sha256
 import hmac
 import json
+import math
 from pathlib import Path
 import secrets
 
@@ -24,6 +25,7 @@ PAINTS = ("white", "ivory", "sage", "navy", "graphite")
 PICTURED = {"oak": "#b98d62", "walnut": "#6f4d38", "wenge": "#3a2a22", "ash": "#d3bd9d", "marble": "#e6e3dc", "black-marble": "#2b2c2f",
             "planks": "#a8825c", "sample": "#a08a70"}
 LIMIT = 256 * 1024
+MAX_NOTES, NOTE = 20, 300
 
 
 def swatch(name, colour=None):
@@ -81,17 +83,45 @@ def make(binding, rows, secret):
     return {**offer, "seal": _mac(offer, secret)}
 
 
+def make_file(digest, rows, secret):
+    """An offer for a SketchUp file. Its answer is a list to read, because FormaMill does not change that file."""
+    offer = {"project": _project("skp:" + digest), "revision": digest[:16],
+             "surfaces": [[t["label"], [c["name"] for c in t["choices"]]] for t in rows]}
+    return {**offer, "seal": _mac(offer, secret)}
+
+
+def words(text, limit=NOTE):
+    """Somebody else's words as one plain line."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text[:limit * 2]).split())[:limit]
+
+
+def _notes(value):
+    rows = value.get("notes", [])
+    if not isinstance(rows, list) or len(rows) > MAX_NOTES:
+        raise ValueError("notes")
+    result = []
+    for row in rows:
+        at = row["at"]
+        if not isinstance(row["text"], str) or len(at) != 3 or not all(type(v) in (int, float) and math.isfinite(v) and abs(v) < 1000 for v in at):
+            raise ValueError("notes")
+        if text := words(row["text"]):
+            result.append({"at": [round(float(v), 3) for v in at], "text": text})
+    return result
+
+
 def read(data, project_id, secret):
-    """(commands, revision the customer saw) from the bytes of a returned file. Everything in it is untrusted."""
+    """What the customer wants, from the bytes of a returned file. Everything in it is untrusted.
+
+    ``commands`` change a FormaMill design. For a SketchUp file read ``picks``: (surface, finish) names."""
     if len(data) > LIMIT:
         raise DesignError("This is not a FormaMill choice file.")
     try:
         value = json.loads(data)
-        offer, picks = value["offer"], value["choices"]["finishes"]
+        offer, picks, notes = value["offer"], value["choices"]["finishes"], _notes(value)
         known = (value["format"] == FORMAT and value["version"] == 1 and isinstance(offer, dict) and isinstance(offer["seal"], str)
                  and isinstance(picks, list))
         sealed = known and hmac.compare_digest(offer["seal"].encode("utf-8"), _mac(offer, secret).encode("ascii"))
-    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise DesignError("This is not a FormaMill choice file.") from exc
     if not known:
         raise DesignError("This is not a FormaMill choice file.")
@@ -101,12 +131,13 @@ def read(data, project_id, secret):
         raise DesignError("This choice belongs to another project.")
     if len(picks) != len(offer["surfaces"]):
         raise DesignError("This file was changed. Nothing was applied.")
-    commands = []
+    chosen = []
     for (surface, finishes), n in zip(offer["surfaces"], picks):
         if type(n) is not int or not -1 <= n < len(finishes):
             raise DesignError("This file was changed. Nothing was applied.")
         if n >= 0:
-            commands.append({"action": "SetFinish", "surface": surface, "finish": finishes[n]})
-    if not commands:
+            chosen.append((surface, finishes[n]))
+    if not chosen and not notes:
         raise DesignError("The customer kept every finish as designed.")
-    return commands, offer["revision"]
+    return {"picks": chosen, "notes": notes, "revision": offer["revision"],
+            "commands": [{"action": "SetFinish", "surface": s, "finish": f} for s, f in chosen if s in SLOTS]}

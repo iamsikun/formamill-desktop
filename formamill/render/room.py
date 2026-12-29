@@ -52,7 +52,8 @@ def build(scene, room):
     paint = scene.recipe["wall"]
     scene.ceiling_height = height
     # Floor and ceiling end at the side walls, or they would hide the sun and the ground outside.
-    box = left - THICK, right + THICK, front - BEHIND, back + THICK
+    behind = THICK if scene.closed else BEHIND
+    box = left - THICK, right + THICK, front - behind, back + THICK
     scene.plane(scene.recipe["floor"], 0, 40, box=box)
     scene.plane("plaster", height, 40, down=True, box=box)
     openings = room.get("openings", [])
@@ -71,7 +72,7 @@ def build(scene, room):
             scene.box(paint, *place(wall, along, up, wide, tall, THICK))
             if up == 0 and tall > .1:                    # skirting
                 scene.box("white", *place(wall, along, .001, wide, .08, .012, -.012), .001)
-        if wall != "back":                               # behind the camera, so the sky does not pour in
+        if wall != "back" and not scene.closed:          # behind the camera, so the sky does not pour in
             scene.box(paint, *place(wall, length, 0., BEHIND, height, THICK))
         for row in mine:
             at, wide, tall = row["at"] / 1e6, row["size"][0] / 1e6, row["size"][1] / 1e6
@@ -86,8 +87,37 @@ def build(scene, room):
                 for k in range(1, max(1, round(wide / .9))):
                     scene.box("white", *place(wall, at + wide * k / max(1, round(wide / .9)) - .02, sill, .04, tall, .05, .02), .002)
         scene.walls[wall], scene.groups = scene.groups, main
+    if scene.closed:
+        _front(scene, paint, left, right, front, height)
+        openings = [*openings, {"kind": "window"}]
     lights(scene, room, openings, (left, right, front, back, height))
     scene.staging.append("project room")
+
+
+def _front(scene, paint, left, right, front, height):
+    """The wall a visitor sees when they turn around: a wide window with a slim frame, so daylight reaches the cabinets."""
+    main, scene.groups = scene.groups, defaultdict(list)
+    wide, side = right - left, min(.6, .14 * (right - left))
+    sill, top = .25, height - min(.3, .12 * height)
+    y = front - THICK
+    for x, z, w, h in ((left, 0, side, height), (right - side, 0, side, height), (left + side, 0, wide - 2 * side, sill),
+                       (left + side, top, wide - 2 * side, height - top)):
+        scene.box(paint, (x, y, z), (w, THICK, h))
+    panes = max(1, round((wide - 2 * side) / 1.1))
+    for k in range(panes + 1):
+        scene.box("white", (left + side + (wide - 2 * side) * k / panes - .025, front - .06, sill), (.05, .05, top - sill), .002)
+    for z in (sill, top - .05):
+        scene.box("white", (left + side, front - .06, z), (wide - 2 * side, .05, .05), .002)
+    scene.walls["front"], scene.groups = scene.groups, main
+    # Ordinary downlights. A photo has the photographer's own soft light instead.
+    columns, rows = max(2, round(wide / 1.3)), max(2, round(-front / 1.4))
+    for i in range(columns):
+        for j in range(rows):
+            at = [left + wide * (i + .5) / columns, front - front * (j + .5) / rows - .2, height - .004]
+            scene.ceiling[f"spot{len(scene.ceiling)}"] = {
+                "type": "disk", "to_world": mi.ScalarTransform4f.translate(at) @ mi.ScalarTransform4f.rotate([1, 0, 0], 180)
+                @ mi.ScalarTransform4f.scale(.048), "bsdf": {"type": "null"},
+                "emitter": {"type": "area", "radiance": rgb([62., 54., 43.]), "sampling_weight": .6}}
 
 
 def lights(scene, room, openings, extent):
@@ -102,6 +132,8 @@ def lights(scene, room, openings, extent):
             low = min(1., towards[2] / .5)
             scene.lights["sun"] = {"type": "directional", "direction": [-float(v) for v in towards],
                                    "irradiance": rgb(np.array([1., .74 + .22 * low, .48 + .42 * low]) * 42 * low * outside)}
+    if scene.closed:
+        return
     # The photographer's own soft light comes from the open side of the room, so nobody has to build a perfect one.
     wide, middle = right - left, (left + right) / 2
     scene.area([middle, front + .02, height * .62], [0, 1, -.12], (wide * .96, height * .7),

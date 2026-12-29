@@ -41,7 +41,7 @@ Pass the four fields from `summary` and an optional `settings` object to `render
 - Poll `operation_status`, then `read_artifact` on the `-labels.jpg`. It fits one 64 KiB read. Its numbers match the `facts` in the status, which also hold measured problems: burnt or black areas, a product that is too small or cut off, items through cabinets and blocked doors.
 - Improve at most three times and keep the better round. Then use `preview` as usual. Only the latest drafts are kept, and all are deleted when FormaMill closes.
 
-A project can also hold a room, lights, saved cameras and house rules. `SetRoom`, `SetLight`, `SetCamera`, `RemoveStaging` and `SetRule` are ordinary commands: they go through `preview`, approval and Undo. A design that breaks a house rule is reported with the other issues.
+A project can also hold a room, lights, saved cameras, a customer tour and house rules. `SetRoom`, `SetLight`, `SetCamera`, `SetPlace`, `SetTour`, `RemoveStaging` and `SetRule` are ordinary commands: they go through `preview`, approval and Undo. A design that breaks a house rule is reported with the other issues. `SetPlace` turns a saved camera into a stop of the tour with a name and one sentence. `SetTour` sets the title, the order and the finishes a customer may change.
 
 The optional `aisle` view uses a level wide-angle camera between two facing runs of tall cabinets. It requires a clear passage and cannot be combined with a single-cabinet or part focus. The application's design-view orientation is a local-only setting.
 

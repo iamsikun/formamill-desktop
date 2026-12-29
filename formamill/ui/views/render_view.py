@@ -129,12 +129,12 @@ class Studio(Qt.QDialog, RenderSession):
         self.explore.setText(tr("Explore", "互动与风格", "互動與風格"))
         self.explore.setPopupMode(Qt.QToolButton.InstantPopup)
         wider = Qt.QMenu(self.explore)
+        wider.addAction(tr("Tour for a customer…", "客户漫游…", "客戶漫遊…"), lambda: self._explore("tour"))
         wider.addAction(tr("Photo to relight and repaint…", "可调灯光、换饰面的照片…", "可調燈光、換飾面的照片…"), lambda: self._explore("living"))
-        wider.addAction(tr("Room to walk through…", "可走动的房间…", "可走動的房間…"), lambda: self._explore("walk"))
         wider.addAction(tr("Nine looks…", "九种风格…", "九種風格…"), lambda: self._explore("looks"))
         wider.addAction(tr("Match a reference photo…", "参考一张照片…", "參考一張照片…"), lambda: self._explore("match"))
         wider.addSeparator()
-        wider.addAction(tr("Open a customer's choice…", "打开客户的选择…", "開啟客戶的選擇…"), self._choices)
+        wider.addAction(tr("Open a customer's reply…", "打开客户的回复…", "開啟客戶的回覆…"), self._choices)
         self.explore.setMenu(wider)
         top.addWidget(self.explore)
         self.toggle = Qt.QPushButton(objectName="FMRenderAdvanced")
@@ -535,7 +535,7 @@ class Studio(Qt.QDialog, RenderSession):
         try:
             self._check_binding()
             self._cancel()
-            if kind in ("living", "walk"):
+            if kind in ("tour", "living"):
                 from .render_share import ShareWindow
                 self.child = ShareWindow(self, kind)
             else:
@@ -567,25 +567,39 @@ class Studio(Qt.QDialog, RenderSession):
 
     def ask_about(self, part):
         """The clicked part goes with the words."""
+        self.service.host.highlight(self.service.host.active(), [part.split("/")[0]])
+        self.ask(part + ": ")
+
+    def ask(self, text):
+        """Put words in the assistant's box. Nothing is sent before the user presses Return."""
         from ...shell import current
         shell = current()
         if shell is None or shell.palette is None:
             return
-        self.service.host.highlight(self.service.host.active(), [part.split("/")[0]])
-        shell.palette.open(ask=True, text=part + ": ")
+        shell.palette.open(ask=True, text=" ".join(text.split()) + (" " if text.endswith(" ") else ""))
+
+    def read_reply(self, data):
+        """(what the customer sent, did the design change since)."""
+        from ...render import offer
+        found = offer.read(data, self.binding["project"], offer.key(self.keys))
+        return found, found["revision"] != self.binding["revision"]
+
+    def accept_choice(self, commands):
+        try:
+            self.propose(commands, tr("Customer's choice.", "客户的选择。", "客戶的選擇。"))
+        except (ValueError, RuntimeError) as exc:
+            self.status.setText(str(exc))
 
     def _choices(self):
         from ...render import offer
-        path, _ = Qt.QFileDialog.getOpenFileName(self, tr("Open a customer's choice", "打开客户的选择", "開啟客戶的選擇"), "",
-                                                 "FormaMill (*.fmchoice.json *.json)")
+        from .tour_view import FILTER, show_reply
+        path, _ = Qt.QFileDialog.getOpenFileName(self, tr("Open a customer's reply", "打开客户的回复", "開啟客戶的回覆"), "", FILTER)
         if not path:
             return
         try:
             with Path(path).open("rb") as stream:
-                commands, seen = offer.read(stream.read(offer.LIMIT + 1), self.binding["project"], offer.key(self.keys))
-            note = "" if seen == self.binding["revision"] else tr(" The design changed after they saw it.", " 客户查看后工程有变更。",
-                                                                  " 客戶查看後工程有變更。")
-            self.propose(commands, tr("Customer's choice.", "客户的选择。", "客戶的選擇。") + note)
+                found, old = self.read_reply(stream.read(offer.LIMIT + 1))
+            self.child = show_reply(self, found, old=old, propose=self.accept_choice, ask=self.ask)
         except (OSError, ValueError, RuntimeError) as exc:
             self.status.setText(str(exc))
 

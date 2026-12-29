@@ -1,6 +1,10 @@
 """Read a reference photo's mood into settings anyone can edit: finishes, room and light. It never copies the photo."""
 from __future__ import annotations
 
+from ..libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
+
 import numpy as np
 
 from .palette import SURFACES

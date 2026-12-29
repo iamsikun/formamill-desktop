@@ -86,9 +86,13 @@ VISUAL_COMMANDS = {
         "kelvin": number(1800, 8000), "strength": number(1, 400)}),
     "SetCamera": ({"id": ID}, {"eye": POINT, "look_to": POINT, "look_at": ID, "angle": number(-90, 90), "height": VALUE,
                                "distance": VALUE, "unit": UNIT, "lens_mm": number(14, 100)}),
-    "RemoveStaging": ({"id": ID, "kind": choices("light", "camera")}, {}),
+    "SetPlace": ({"camera": ID}, {"name": {"type": "string", "maxLength": 60}, "caption": {"type": "string", "maxLength": 240},
+                                  "stop": number(1, 12)}),
+    "SetTour": ({}, {"title": {"type": "string", "maxLength": 80}, "order": array(ID, 0, 12),
+                     "finishes": array(choices(*staging.SURFACES), 0, 3), "remove": BOOL}),
+    "RemoveStaging": ({"id": ID, "kind": choices("light", "camera", "place")}, {}),
 }
-STAGING = frozenset({"SetRoom", "SetLight", "SetCamera", "RemoveStaging"})
+STAGING = frozenset({"SetRoom", "SetLight", "SetCamera", "SetPlace", "SetTour", "RemoveStaging"})
 COMMANDS = {
     "SetDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
     "AdjustDimension": ({**TARGET, "field": choices(*DIMENSIONS), **MEASURE}, SCOPE),
@@ -410,6 +414,44 @@ def _apply_visual(p, cmd):
         _drop_empty(p, "look")
 
 
+def _drop_place(values, camera):
+    tour = values.get("tour", {})
+    left = [r for r in tour.get("places", []) if r["camera"] != camera]
+    if len(left) == len(tour.get("places", [])):
+        raise DesignError("Choose an existing place.")
+    tour["places"] = left
+    _drop_empty(tour, "places")
+    _drop_empty(values, "tour")
+
+
+def _apply_tour(values, cmd):
+    """The words and order of a customer's tour. Its places are saved cameras."""
+    cameras, tour = values.get("cameras", {}), values.get("tour", {})
+    places = tour.get("places", [])
+    if cmd["action"] == "SetPlace":
+        if cmd["camera"] not in cameras:
+            raise DesignError("Save this camera first, with SetCamera.")
+        row = next((r for r in places if r["camera"] == cmd["camera"]), {"camera": cmd["camera"]})
+        at = places.index(row) if row in places else len(places)
+        rest = [r for r in places if r is not row]
+        row = {**row, **{k: cmd[k].strip() for k in ("name", "caption") if k in cmd}}
+        rest.insert(cmd.get("stop", at + 1) - 1, {k: v for k, v in row.items() if v})
+        tour["places"] = rest
+    elif cmd.get("remove"):
+        tour = {}
+    else:
+        if "order" in cmd:
+            own = {r["camera"]: r for r in places}
+            if len(set(cmd["order"])) != len(cmd["order"]) or set(cmd["order"]) - set(cameras):
+                raise DesignError("Name each saved camera once.")
+            tour["places"] = [own.get(k, {"camera": k}) for k in cmd["order"]]
+        tour.update({k: cmd[k] for k in ("title", "finishes") if k in cmd})
+        for key in ("title", "finishes", "places"):
+            _drop_empty(tour, key)
+    values["tour"] = tour
+    _drop_empty(values, "tour")
+
+
 def _apply_staging(p, cmd):
     action, unit = cmd["action"], cmd.get("unit")
     values = p.setdefault("staging", {})
@@ -437,11 +479,17 @@ def _apply_staging(p, cmd):
             if key in cmd:
                 row[name] = _point(cmd[key], unit)
         values.setdefault("cameras", {})[cmd["id"]] = row
+    elif action in ("SetPlace", "SetTour"):
+        _apply_tour(values, cmd)
+    elif cmd["kind"] == "place":
+        _drop_place(values, cmd["id"])
     else:
         rows = values.get(cmd["kind"] + "s", {})
         if cmd["id"] not in rows:
             raise DesignError(f"Choose an existing {cmd['kind']}.")
         del rows[cmd["id"]]
+        if cmd["kind"] == "camera" and any(r["camera"] == cmd["id"] for r in values.get("tour", {}).get("places", [])):
+            _drop_place(values, cmd["id"])
     known = {*p["instances"], *p.get("decor", {})}
     for key in ("over", "look_at"):
         if key in cmd and cmd[key].split("/")[0] not in known:

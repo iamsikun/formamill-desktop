@@ -6,6 +6,10 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
+from ..libraries import ensure
+
+ensure()                                                # the app's own process has these libraries only on demand
+
 import numpy as np
 
 from ..domain import DesignError

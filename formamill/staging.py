@@ -16,7 +16,8 @@ LIGHTS = ("pendant", "spot", "strip")
 FLOORS = ("planks", "parquet", "plain", "marble")
 PAINTS = ("white", "ivory", "taupe", "graphite", "sage")
 RULES = ("min_width", "max_width", "min_depth", "max_depth", "min_height", "max_height", "max_run", "max_budget")
-KEYS = {"room", "lights", "cameras"}
+KEYS = {"room", "lights", "cameras", "tour"}
+SURFACES = ("fronts", "body", "counter")
 METRE = 1_000_000
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -94,6 +95,24 @@ def check_camera(key, row):
           f"{key}: a camera setting is out of range.")
 
 
+def check_tour(tour, cameras):
+    """Where a customer's tour stops, in order, and what is said there. Every stop is a saved camera."""
+    _need(isinstance(tour, dict) and set(tour) <= {"title", "places", "finishes"}, "Invalid tour.")
+    _need(isinstance(tour.get("title", ""), str) and len(tour.get("title", "")) <= 80, "Use a tour title of up to 80 characters.")
+    places, finishes = tour.get("places", []), tour.get("finishes", [])
+    _need(isinstance(finishes, list) and len(set(map(str, finishes))) == len(finishes) and all(f in SURFACES for f in finishes),
+          "A customer can change fronts, body or counter.")
+    _need(isinstance(places, list) and len(places) <= 12, "Use up to 12 places in a tour.")
+    seen = set()
+    for row in places:
+        _need(isinstance(row, dict) and "camera" in row and set(row) <= {"camera", "name", "caption"}, "A place needs a saved camera.")
+        key = row["camera"]
+        _need(isinstance(key, str) and key in cameras and key not in seen, f"{key}: use each saved camera once.")
+        _need(isinstance(row.get("name", ""), str) and len(row.get("name", "")) <= 60
+              and isinstance(row.get("caption", ""), str) and len(row.get("caption", "")) <= 240, f"{key}: the words are too long.")
+        seen.add(key)
+
+
 def check_staging(p):
     staging = p.get("staging", {})
     _need(isinstance(staging, dict) and set(staging) <= KEYS, "Invalid photo set.")
@@ -105,6 +124,8 @@ def check_staging(p):
         for key, row in rows.items():
             _need(isinstance(key, str) and ID.match(key), f"Invalid ID: {key!r}")
             check(key, row)
+    if "tour" in staging:
+        check_tour(staging["tour"], staging.get("cameras", {}))
     rules = p.get("limits", {})
     _need(isinstance(rules, dict) and len(rules) <= 24, "Use up to 24 project rules.")
     for key, row in rules.items():

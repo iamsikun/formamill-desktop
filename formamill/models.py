@@ -446,10 +446,13 @@ def guide(p=None):
             "tube": "path [[x,y,z],...] with radius, for bent bars",
             "every shape": "optional at [x,y,z], rotate [x,y,z] degrees, finish, cut:true removes it from earlier shapes",
         },
-        "photo_set": "SetRoom, SetLight, SetCamera and RemoveStaging describe the room for photos, never the boards. Opening "
+        "photo_set": "SetRoom, SetLight, SetCamera, SetPlace, SetTour and RemoveStaging describe the room for photos, never the boards. Opening "
                      "'at' runs from the left end of the back wall, or from the back corner of a side wall. A light hangs 'over' "
                      "a cabinet, board or item, or sits at a position. A camera looks at an ID, or from eye to look_to. "
                      "Use a saved camera with the render setting camera.",
+        "tour": "A customer walks through the room in one HTML file. SetPlace turns a saved camera into a stop with a short name "
+                "and one plain sentence. Use only numbers that the design confirms. SetTour sets the title, the order and which "
+                "finishes the customer may change. Stand cameras at eye height on free floor, and show every cabinet at least once.",
         "example": {"action": "DefineModel", "id": "leaf-pull", "label": "Leaf pull", "kind": "handle", "unit": "mm",
                     "shapes": [{"shape": "tube", "path": [[-60, 0, 0], [0, -30, 0], [60, 0, 0]], "radius": 5,
                                 "finish": "brass"}]},

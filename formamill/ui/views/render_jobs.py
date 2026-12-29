@@ -161,5 +161,19 @@ def save_folder(window, caption):
     return Path(path) if path else None
 
 
+def copy_folder(rows, folder, target):
+    """Copy a finished ``tour`` folder, checking every file, into a new folder next to ``target``'s name."""
+    from .render_session import copy_output
+    output, n = target, 2
+    while output.exists():
+        output, n = target.with_name(f"{target.name} {n}"), n + 1
+    for row in rows:
+        if row["name"].startswith("tour/"):
+            path = output / row["name"][5:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            copy_output(folder / row["name"], path, row["sha256"])
+    return output
+
+
 def open_path(path):
     QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path)))

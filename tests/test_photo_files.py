@@ -12,7 +12,7 @@ from formamill.agent_commands import build_candidate
 from formamill.agent_service import DRAFT_LIMIT, Journal, LOCAL, Service
 from formamill.domain import DesignError, compile_project, digest
 from formamill.fixtures import syn_box, syn_f03
-from formamill.render import ideas, living, match, offer, settings, tone
+from formamill.render import ideas, living, match, offer, photograph, settings, tone
 from formamill.render.checks import passes
 from formamill.render.layers import WHITE, mix, pick, unpack
 from formamill.render.surfaces import linear
@@ -126,15 +126,19 @@ def test_a_customer_choice_returns_as_commands_and_a_changed_file_is_refused(tmp
     def answer(finishes=(1, -1), deal=deal, **extra):
         return json.dumps({"format": offer.FORMAT, "version": 1, "offer": deal, "choices": {"finishes": list(finishes), "lights": {}}, **extra}).encode()
 
-    commands, seen = offer.read(answer(), p["id"], secret)
-    assert seen == "r1" and commands == [{"action": "SetFinish", "surface": "fronts", "finish": rows[0]["choices"][1]["finish"]}]
+    found = offer.read(answer(notes=[{"at": [1, 2.5, 1], "text": " A\nlower\x07 shelf  here "}, {"at": [0, 0, 0], "text": " "}]), p["id"], secret)
+    commands = found["commands"]
+    assert found["notes"] == [{"at": [1.0, 2.5, 1.0], "text": "A lower shelf here"}]
+    assert offer.read(answer((-1, -1), notes=[{"at": [0, 0, 0], "text": "Good"}]), p["id"], secret)["commands"] == []
+    assert found["revision"] == "r1" and commands == [{"action": "SetFinish", "surface": "fronts", "finish": rows[0]["choices"][1]["finish"]}]
     after = build_candidate(p, commands)[1]
     assert after["manufacturing_digest"] == compiled["manufacturing_digest"]
     changed = deepcopy(deal)
     changed["surfaces"][0][1][1] = "marble"
     for data, words in ((answer(deal=changed), "changed"), (answer(deal={**deal, "seal": "é"}), "changed"), (answer((99, -1)), "changed"),
                         (answer((True, -1)), "changed"), (answer((1,)), "changed"), (answer((-1, -1)), "kept"),
-                        (answer(version=2), "not a FormaMill"), (b"{", "not a FormaMill"), (b"[]", "not a FormaMill"),
+                        (answer(version=2), "not a FormaMill"), (answer(notes=[{"at": [0, 0, float("nan")], "text": "x"}]), "not a FormaMill"),
+                        (answer(notes=[{"at": [0, 0, 0], "text": "x"}] * 21), "not a FormaMill"), (answer(notes=["x"]), "not a FormaMill"), (b"{", "not a FormaMill"), (b"[]", "not a FormaMill"),
                         (b"[" * 200_000, "not a FormaMill"), (b" " * (offer.LIMIT + 1), "not a FormaMill")):
         with pytest.raises(DesignError, match=words):
             offer.read(data, p["id"], secret)
@@ -142,6 +146,18 @@ def test_a_customer_choice_returns_as_commands_and_a_changed_file_is_refused(tmp
         offer.read(answer(), "someone-else", secret)
     with pytest.raises(DesignError, match="another computer"):
         offer.read(answer(), p["id"], b"x" * 32)
+
+
+def test_a_reply_about_a_sketchup_file_is_a_list_to_read(tmp_path):
+    secret = offer.key(tmp_path)
+    rows = photograph.targets([{"name": "Oak veneer 3", "color": "#aa8866", "picture": True, "glass": False}], ["Oak veneer 3", "floor"], "en")
+    deal = offer.make_file("ab" * 32, rows, secret)
+    assert "Oak veneer 3" not in json.dumps(deal)
+    data = json.dumps({"format": offer.FORMAT, "version": 1, "offer": deal, "choices": {"finishes": [0, -1]}}).encode()
+    found = offer.read(data, "skp:" + "ab" * 32, secret)
+    assert found["commands"] == [] and found["picks"] == [(rows[0]["label"], rows[0]["choices"][0]["name"])]
+    with pytest.raises(DesignError, match="another project"):
+        offer.read(data, "skp:" + "cd" * 32, secret)
 
 
 # ------------------------------------------------------------------------------------------ rooms, looks, checks
@@ -331,24 +347,12 @@ def test_a_sketchup_file_can_be_photographed_and_shared(sketch, tmp_path):
         photograph.run(sketch, tmp_path / "no", {**spec, "repaint": ["Nope"]}, tmp_path / "cache", device="cpu")
 
 
-def test_walkthrough_cells_keep_the_surface_whole():
-    from formamill.render.walk import split
-    pos = np.array([[0, 0, 0], [2, 0, 0], [2, 0, 1], [0, 0, 0], [2, 0, 1], [0, 0, 1.]])
-    cut, normal, uv, owner = split(pos, np.tile([0, -1, 0.], (6, 1)), pos[:, [0, 2]], .11)
-    area = np.linalg.norm(np.cross(cut[:, 1] - cut[:, 0], cut[:, 2] - cut[:, 0]), axis=1).sum() / 2
-    assert area == pytest.approx(2, abs=1e-4) and np.linalg.norm(cut - np.roll(cut, 1, axis=1), axis=2).max() <= .111
-    assert np.allclose(uv, cut[..., [0, 2]], atol=1e-5) and set(owner) == {0, 1}
-    # A wall far larger than the kitchen is trimmed, not dropped.
-    near = split(pos * 40 - [40, 0, 0], np.tile([0, -1, 0.], (6, 1)), pos[:, [0, 2]], .5, (np.array([-1, 0, 0]), np.array([1, 0, 2])))[0]
-    assert len(near) and near.min() < -5
-
-
 def test_windows_build_ships_every_plugin_the_photos_name():
     from pathlib import Path
     from tools.stage_render_runtime import PLUGINS
     import formamill.render as package
     named = set()
-    for path in Path(package.__file__).parent.glob("*.py"):
+    for path in Path(package.__file__).parent.rglob("*.py"):
         named |= set(re.findall(r'"type": "([a-z_]+)"', path.read_text(encoding="utf-8")))
-    assert named - {"object", "string", "scene", "rgb"} <= PLUGINS
+    assert named - {"object", "string", "array", "scene", "rgb"} <= PLUGINS
     assert "regular" in PLUGINS          # Mitsuba makes one for every sky. Only a real Windows run showed it

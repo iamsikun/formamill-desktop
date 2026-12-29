@@ -31,7 +31,7 @@ Up to Preview 4 they were packaged differently: Windows shipped a reduced engine
 - The app folders match: `engine/`, `site/` and `root/`, inside `FormaMill.app/Contents/Resources` on a Mac.
 - Tests fail if the two systems would ship different contents or library versions.
 
-What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS). The Metal files ship but the app does not use them yet, so a Mac still renders on its processor.
+What has to differ: the compiled files themselves, the launcher, the window and font integration of Qt, where API keys are stored, and the graphics variant of the renderer (CUDA on Windows, Metal on macOS). Preview 5 ships the Metal files without using them.
 
 | macOS package | Preview 4 | Preview 5 |
 | --- | ---: | ---: |
@@ -44,6 +44,14 @@ What has to differ: the compiled files themselves, the launcher, the window and 
 The start and memory rows were measured on the Mac mini with the same FormaMill code and only the engine exchanged. The worker row compares with Preview 2.
 
 Every native engine file keeps the FreeCAD project's own signature, and the release check verifies each one. It also starts the assistant connection and the renderer from the finished disk image. `--full-engine` still builds the complete engine for either system.
+
+### After Preview 5
+
+These changes are in the source and not yet in a release:
+
+- The Mac app needs macOS 14. From that version NumPy uses Apple's own maths library. The NumPy 2.3.5 build for older systems, which Preview 5 ships, multiplies single precision numbers wrongly on an Apple M6, without an error. Most of FormaMill's own calculations use double precision, which is right.
+- Photos use the graphics chip. Mitsuba then writes a little machine code for itself, which macOS forbids FreeCAD's signed Python. `photo-python` is a copy of that Python, signed with the FormaMill app and allowed to do so. Only the photo worker uses it. FreeCAD's own files are unchanged.
+- The release check starts the photo worker from the finished disk image, loads a sky and multiplies two small matrices.
 
 ## How the Windows package got smaller
 

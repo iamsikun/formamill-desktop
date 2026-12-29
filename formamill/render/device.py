@@ -169,3 +169,20 @@ def identify(scene, eye, *, depth=False):
     if on_gpu():
         shape = _position(scene, shape)
     return (shape, prim, data[..., 2]) if depth else (shape, prim)
+
+
+def check():
+    """Can photos be made here? The release check runs this inside the finished package."""
+    three = np.full((3, 3), 2, np.float32)
+    assert (three @ three == 12).all(), "NumPy multiplies wrongly on this computer"
+    for device in ("auto", "cpu"):
+        print(choose(device), flush=True)
+        sky = mi.Bitmap(np.ones((8, 16, 3), np.float32))
+        eye = page_sensor({"eye": [0, 0, 0], "target": [0, 1, 0], "up": [0, 0, 1], "fov": 60.}, 16, 16)
+        scene = mi.load_dict({"type": "scene", "sky": {"type": "envmap", "bitmap": sky}})
+        out, _, _ = trace(scene, eye, (16, 16), 4, {"type": "path"}, fast=True)
+        assert abs(float(out.mean()) - 1) < .05, "the renderer does not work here"
+
+
+if __name__ == "__main__":
+    check()
