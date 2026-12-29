@@ -4,7 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 import re
 
-from . import models, staging
+from . import models, recipe as recipes, staging
 from .brief import FIELDS as BRIEF_FIELDS, validate as validate_brief
 from .domain import DesignError, _occupied_box, add, compile_project, definition, detach, duplicate, integer, resize_run, um
 
@@ -51,19 +51,26 @@ OPERATION = record({
     "face": choices("front", "back"), "at": array(VALUE, 2, 2), "size": array(VALUE, 1, 2), "depth": VALUE,
 })
 REQUIREMENTS = record({}, {key: {"type": "string", "maxLength": 500} for key in BRIEF_FIELDS})
-FINISH = {"type": "string", "minLength": 2, "maxLength": 32,
-          "description": "A listed finish or #RRGGBB. command_schema for a visual command lists them."}
+FINISH = {"type": "string", "minLength": 2, "maxLength": 48,
+          "description": "A listed finish, a material ID or #RRGGBB. command_schema for a visual command lists them."}
 PROFILE = array(array(VALUE, 2, 2), 3, models.MAX_POINTS)
 SHAPE = record({"shape": choices(*models.SHAPES)}, {
     "size": POINT, "radius": VALUE, "radius_top": VALUE, "height": VALUE, "round": VALUE, "profile": PROFILE,
     "path": array(POINT, 2, models.MAX_POINTS), "at": POINT, "rotate": array(number(-360, 360, "number"), 3, 3),
     "finish": FINISH, "cut": BOOL})
+HEX = {"type": "string", "minLength": 7, "maxLength": 7, "description": "#RRGGBB in sRGB."}
 SIDES = ("left", "right", "front", "top")
 # Looks, fittings and decor. They never change a board, so their sizes are not manufacturing measurements.
 VISUAL_COMMANDS = {
     "DefineModel": ({"id": ID, "label": {**TEXT, "maxLength": 120}, "kind": choices(*models.KINDS), "unit": UNIT,
                      "shapes": array(SHAPE, 1, models.MAX_SHAPES)}, {}),
     "RemoveModel": ({"id": ID}, {}),
+    "DefineMaterial": ({"id": {**ID, "maxLength": 48, "description": "Small letters, numbers and dashes."},
+                        "label": {**TEXT, "maxLength": 60}, "base": choices(*recipes.BASES)},
+                       {"color": HEX, "second": HEX, "wood": choices(*recipes.WOODS),
+                        **{k: {**number(low, high, "integer" if k == "seed" else "number"), "description": words}
+                           for k, (low, high, _, words) in recipes.NUMBERS.items()}}),
+    "RemoveMaterial": ({"id": ID}, {}),
     "SetFitting": ({**TARGET, "part": choices(*models.FITTINGS), "model": {**ID, "description": "A model ID, or none."}},
                    {**SCOPE, "finish": FINISH}),
     "PlaceItem": ({"id": ID}, {"model": ID, "position": POINT, "unit": UNIT, "beside": ID, "side": choices(*SIDES),
@@ -72,7 +79,7 @@ VISUAL_COMMANDS = {
     "SetLook": ({}, {"room": choices(*models.ROOMS), "light": choices(*models.LIGHTS), "cabinet_light": number(0, 150)}),
     "SetFinish": ({"surface": {**ID, "maxLength": 160,
                                "description": "fronts, body, counter, a material SKU, cabinet ID or part ID."},
-                   "finish": choices(*models.FINISH_NAMES, "default")},
+                   "finish": {**FINISH, "description": "A listed finish, a material ID, or default. command_schema lists them."}},
                   {"color": {"type": "string", "minLength": 7, "maxLength": 7}, "roughness": number(.05, 1, "number"),
                    "grain_scale": number(.25, 4, "number")}),
     "SetRoom": ({}, {"unit": UNIT, "width": VALUE, "depth": VALUE, "height": VALUE, "offset": VALUE,
@@ -136,6 +143,8 @@ DESKTOP_COMMANDS = {
         "type": "object", "additionalProperties": RATE}}}, {}),
     # A model read from a local file. Agents cannot open files, so only the FormaMill window can send one.
     "ImportModel": ({"id": ID, "model": {"type": "object"}}, {}),
+    # A material from this computer's own library. Only a person can say which product it is.
+    "ImportMaterial": ({"id": ID, "material": {"type": "object"}}, {}),
 }
 DESKTOP_ONLY = frozenset(DESKTOP_COMMANDS)
 DESKTOP_SCHEMA = {"anyOf": [*COMMAND_SCHEMA["anyOf"], *(record({"action": choices(action), **required}, optional)
@@ -337,6 +346,13 @@ def _drop_empty(p, *keys):
             del p[key]
 
 
+def _materials_in_use(p):
+    rows = [*p.get("look", {}).get("finishes", {}).values(), *p.get("decor", {}).values(),
+            *(entry for d in p["definitions"].values() for entry in d.get("fittings", {}).values()),
+            *(shape for m in p.get("models", {}).values() for shape in m.get("shapes", []))]
+    return {row.get("finish") for row in rows}
+
+
 def _apply_visual(p, cmd):
     action = cmd["action"]
     if action in ("DefineModel", "ImportModel"):
@@ -356,6 +372,21 @@ def _apply_visual(p, cmd):
             raise DesignError("This model is still used. Remove its items and fittings first.")
         del p["models"][cmd["id"]]
         _drop_empty(p, "models")
+    elif action in ("DefineMaterial", "ImportMaterial"):
+        from .render.library import check_material
+        key = cmd["id"]
+        if key in models.FINISH_NAMES:
+            raise DesignError("That name belongs to a listed finish. Choose another ID.")
+        material = cmd["material"] if action == "ImportMaterial" else {
+            "label": cmd["label"], "recipe": {k: v for k, v in cmd.items() if k not in ("action", "id", "label")}}
+        p.setdefault("materials", {})[key] = check_material(key, material)
+    elif action == "RemoveMaterial":
+        if cmd["id"] not in p.get("materials", {}):
+            raise DesignError("Choose a material made for this project.")
+        if cmd["id"] in _materials_in_use(p):
+            raise DesignError("This material is still used. Choose another finish there first.")
+        del p["materials"][cmd["id"]]
+        _drop_empty(p, "materials")
     elif action == "SetFitting":
         if _instance_shape(p, cmd["target"])["family"] in {"panel", "worktop"}:
             raise DesignError("A loose board has no handles, legs or trim.")
@@ -407,6 +438,8 @@ def _apply_visual(p, cmd):
             finishes.pop(cmd["surface"], None)
         else:
             from .render import finish_targets
+            if not models.is_finish(cmd["finish"], p.get("materials", {})):
+                raise DesignError("Choose a listed finish or a material of this project.")
             if cmd["surface"] not in finish_targets(compile_project(p)):
                 raise DesignError("Choose fronts, body, counter, or a current material, cabinet or part ID.")
             finishes[cmd["surface"]] = {k: cmd[k] for k in ("finish", "color", "roughness", "grain_scale") if k in cmd}
@@ -500,7 +533,7 @@ def _apply_staging(p, cmd):
 
 def _apply(p, cmd, facts):
     action = cmd["action"]
-    if action in VISUAL_COMMANDS or action == "ImportModel":
+    if action in VISUAL_COMMANDS or action in ("ImportModel", "ImportMaterial"):
         try:
             (_apply_staging if action in STAGING else _apply_visual)(p, cmd)
         except models.ModelError as exc:

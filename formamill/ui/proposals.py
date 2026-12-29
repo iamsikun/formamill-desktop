@@ -225,7 +225,7 @@ def summarize(proposal, lang="en"):
     fields = proposal["change"]["fields"]
     parts, visual = summary_parts(fields, lang)
     parts, extra = parts[:4], max(0, len(parts) - 4)
-    rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models", "staging", "limits") and "fittings" not in row["field"]]
+    rest = [row for row in fields if row["field"][0] not in ("decor", "look", "models", "materials", "staging", "limits") and "fittings" not in row["field"]]
     shown = 0
     for row in rest[:4]:
         path = row["field"]

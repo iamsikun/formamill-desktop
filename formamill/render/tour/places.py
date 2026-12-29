@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..device import flat_colours, on_gpu, trace, wants_colours
+from ..device import Aside, flat_colours, on_gpu, rays, trace, wants_colours
 from ..tone import LUMA, to_bytes
 from .seen import EYE
-from .space import cast, mesh
+from .space import cast, dim, mesh
 from .story import label
 
 WIDE, TALL = 1.3, .78                                   # half width and height of a photo one metre away
@@ -165,27 +165,45 @@ def page(place):
 
 
 def photographs(space, picked, moods, quality="standard", exposure=0., say=lambda text: None):
-    """(one brightness for the whole tour, {(place, mood): picture as bytes}). One brightness, so rooms compare fairly."""
+    """(one brightness for the whole tour, how far the windows are held back, {(place, mood): picture as bytes}). One brightness, so rooms compare fairly."""
     from ..device import page_sensor
     from ..tone import meter
     w, h, spp = (SIZES if on_gpu() else SIZES_CPU)[quality]
+    from .. import lens
     source, path = space.source, {"type": "path", "max_depth": 9, "rr_depth": 5, "hide_emitters": False}
     flat, small, pictures = source.flat() if wants_colours() else None, (320, 192), {}
+    sky = next((v for v in source.lamps("daylight").values() if v["type"] == "envmap"), None) if space.window else None
     lit = {m["id"]: source.scene(source.channels(), levels=dict(zip(("daylight", "ceiling", "cabinet"), m["levels"]))) for m in moods}
 
-    def shoot(place, mood, size, rays, fast=False):
+    suns = {m["id"]: source.sunlit(m["levels"][0]) for m in moods}
+
+    def shoot(make, place, mood, size, samples, fast=False):
         camera = page_sensor(page(place), *size)
         guide = flat_colours(flat, camera, 8 if on_gpu() else 2) if flat else None
-        return np.maximum(trace(lit[mood], camera, size, rays, path, fast=fast, colours=guide)[0], 0)
+        held = None if fast or not outdoors else outdoors[mood]
+        if held and on_gpu() and not lens.seen(held, page_sensor(page(place), w // 4, h // 4)):
+            held = None
+        return make(lit[mood], camera, size, samples, path, fast=fast, colours=guide, sun=suns[mood], sky=held, hold=lambda _: keep[mood])[0]
 
-    stop = float(np.median([meter(shoot(p, moods[0]["id"], small, 32 if on_gpu() else 6, True), target=.3) for p in picked])) + exposure
-    total, done = len(picked) * len(moods), 0
-    for mood in moods:                                  # one scene stays loaded while all places are taken
-        for n, place in enumerate(picked):
-            pictures[n, mood["id"]] = to_bytes(shoot(place, mood["id"], (w, h), spp), stop)
-            done += 1
-            say(f"progress photo {done}/{total}")
-    return stop, pictures
+    outdoors = {}
+    stop = float(np.median([meter(np.maximum(shoot(trace, p, moods[0]["id"], small, 32 if on_gpu() else 6, True), 0), target=.26) for p in picked])) + exposure
+    hold = lens.window(np.array(sky["bitmap"]) * source.gains["daylight"], stop) if sky else 1.
+    keep = {m["id"]: min(1., hold / max(m["levels"][0], 1e-3)) for m in moods}      # held back only as far as it is too bright
+    if sky:                                              # expose the window apart from the room, as the walk does
+        outdoors = {m["id"]: lens.outside(source.shapes(glass=False), dim(sky, source.gains["daylight"] * m["levels"][0])) if m["levels"][0] > 0 and keep[m["id"]] < 1 else None for m in moods}
+    total = len(picked) * len(moods)
+
+    def keep_as(key):
+        def then(pixels):
+            pictures[key] = to_bytes(lens.glow(np.maximum(pixels, 0), stop), stop)
+            say(f"progress photo {len(pictures)}/{total}")
+        return then
+
+    with Aside() as aside:
+        for mood in moods:                              # one scene stays loaded while all places are taken
+            for n, place in enumerate(picked):
+                aside.do(shoot(rays, place, mood["id"], (w, h), spp), keep_as((n, mood["id"])))
+    return stop, hold, pictures
 
 
 def problems(space, picked, pictures, first_mood):

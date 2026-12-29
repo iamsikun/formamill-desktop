@@ -21,6 +21,7 @@ from .surfaces import finish
 
 FORMAT = "formamill-choices"
 WOODS, STONES = ("oak", "walnut", "wenge"), ("marble", "black-marble", "oak")
+MORE = {"fronts": ("oak-smoked", "walnut-dark"), "body": ("oak-pale",), "counter": ("marble-gold", "marble-green", "terrazzo")}
 PAINTS = ("white", "ivory", "sage", "navy", "graphite")
 PICTURED = {"oak": "#b98d62", "walnut": "#6f4d38", "wenge": "#3a2a22", "ash": "#d3bd9d", "marble": "#e6e3dc", "black-marble": "#2b2c2f",
             "planks": "#a8825c", "sample": "#a08a70"}
@@ -35,21 +36,32 @@ def swatch(name, colour=None):
     return "#" + "".join(f"{round(255 * (12.92 * c if c < .0031308 else 1.055 * c ** (1 / 2.4) - .055)):02x}" for c in colour[:3])
 
 
-def targets(compiled, recipe, slots, language="zh"):
-    """Exact catalogue woods and stones, plus plain paints, for each kind of board the customer may change."""
+def made_colour(key):
+    from .library import BUILTIN
+    from .recipes import face
+    return face(BUILTIN[key]["recipe"])
+
+
+def targets(compiled, recipe, slots, language="zh", library=False):
+    """Exact catalogue woods and stones, plus plain paints, for each kind of board the customer may change. ``library`` adds
+    materials that a tour can show and one photo cannot."""
+    from .library import BUILTIN, words
     rows, lang = boards(compiled), {"en": 0, "zh": 1, "zh-Hant": 2}[language]
+    made = (compiled.get("visual") or {}).get("materials", {})
     overrides, result = {f["target"]: f for f in recipe.get("finishes", [])}, []
     for target in SLOTS:
         own = [r for r in rows if slot(r) == target and r["material"] != "REF_GLASS_6"]
         if target not in slots or not own:
             continue
-        shown = Counter((s.name, s.color) for s in (finish(r, compiled.get("visual_materials", {}), overrides) for r in own))
-        now, colour = shown.most_common(1)[0][0]
+        shown = Counter((s.name, s.color, bool(s.recipe)) for s in (finish(r, compiled.get("visual_materials", {}), overrides, made) for r in own))
+        now, colour, custom = shown.most_common(1)[0][0]
         choices = [{"name": LABELS[k][lang], "finish": k, "swap": True, "swatch": swatch(k)}
-                   for k in (STONES if target == "counter" else WOODS) if k != now]
-        choices += [{"name": LABELS[k][lang], "finish": k, "paint": swatch(k)} for k in PAINTS if k != now]
+                   for k in (STONES if target == "counter" else WOODS) if k != now or custom]
+        if library:
+            choices += [{"name": words(k, BUILTIN[k], language), "finish": k, "swap": True, "order": "", "swatch": made_colour(k)} for k in MORE[target]]
+        choices += [{"name": LABELS[k][lang], "finish": k, "paint": swatch(k)} for k in PAINTS if k != now or custom]
         result.append({"id": target, "label": LABELS[target][lang], "choices": choices,
-                       "swatch": swatch(now, None if now in TEXTURES else colour)})
+                       "swatch": swatch(now, colour if colour and (now not in TEXTURES or custom) else None)})
     return result
 
 

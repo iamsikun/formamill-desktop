@@ -31,31 +31,58 @@ def calm(light, triangles, rounds=3):
     return light
 
 
+def _colour(row):
+    return np.ravel(row["emitter"]["radiance"]["value"] if "emitter" in row else row.get("intensity", {}).get("value", [0])).astype(float)
+
+
+def _paired(rows):
+    """(flat lamps, the beam that leaves each one or None), or None when a beam has no lamp."""
+    flat, beams = {k: r for k, r in rows.items() if r["type"] != "spot"}, {k: r for k, r in rows.items() if r["type"] == "spot"}
+    pairs = [(r, beams.pop("beam" + k[4:], None) if k.startswith("down") else None) for k, r in flat.items()]
+    return None if beams else pairs
+
+
 class Lamps:
-    """Flat lamps of one colour, sampled by how strongly each one shines at a point."""
+    """Flat lamps of one colour, sampled by how strongly each one shines at a point. A lamp can also throw a beam."""
 
     def __init__(self, rows):
+        pairs = _paired(rows)
+        rows, beams = [p[0] for p in pairs], [p[1] for p in pairs]
         m = np.array([np.array(r["to_world"].matrix, float).reshape(4, 4) for r in rows])
         cross = np.cross(m[:, :3, 0], m[:, :3, 1])
         area = np.linalg.norm(cross, axis=1)
         vector = lambda a: mi.Vector3f(np.ascontiguousarray(a, np.float32).T)     # noqa: E731
         self.n, self.centre, self.x, self.y = len(rows), vector(m[:, :3, 3]), vector(m[:, :3, 0]), vector(m[:, :3, 1])
         self.way, self.area = vector(cross / area[:, None]), mi.Float((4 * area).astype(np.float32))
-        self.colour = np.ravel(rows[0]["emitter"]["radiance"]["value"]).astype(float)
+        self.colour = _colour(rows[0])
+        # A beam is as strong as this many times the lamp's own light, inside a cone with a soft border.
+        k = np.array([0. if b is None else float((_colour(b) / self.colour).mean()) for b in beams])
+        self.beam = mi.Float(k.astype(np.float32)) if k.any() else None
+        first = next((b for b in beams if b), {"cutoff_angle": 40., "beam_width": 18.})
+        self.wide, self.core = float(np.radians(first["cutoff_angle"])), float(np.radians(first["beam_width"]))
 
     @staticmethod
     def fits(rows):
-        colours = [np.ravel(r.get("emitter", {}).get("radiance", {}).get("value", [0])) for r in rows]
-        return all(r["type"] in ("rectangle", "disk") for r in rows) and all(
-            len(c) == 3 and np.allclose(c, colours[0], rtol=1e-3) for c in colours)
+        """``rows`` maps names to lamps."""
+        pairs = _paired(rows)
+        if not pairs or not all(a["type"] in ("rectangle", "disk") for a, _ in pairs):
+            return False
+        base = _colour(pairs[0][0])
+        same = [(_colour(b), _colour(b).mean() / max(base.mean(), 1e-9) * base) for _, b in pairs if b]
+        beams = {(b["cutoff_angle"], b["beam_width"]) for _, b in pairs if b}
+        return len(base) == 3 and base.min() > 0 and len(beams) < 2 and all(np.allclose(_colour(a), base, rtol=1e-3) for a, _ in pairs) and all(
+            np.allclose(x, y, rtol=1e-2) for x, y in same)
 
     def one(self, j, p, n, u, v):
         q = dr.gather(mi.Vector3f, self.centre, j) + dr.gather(mi.Vector3f, self.x, j) * u + dr.gather(mi.Vector3f, self.y, j) * v
         d = q - p
         far = dr.maximum(dr.squared_norm(d), 1e-4)
         d = d * dr.rsqrt(far)
-        return (dr.maximum(dr.dot(d, n), 0) * dr.maximum(-dr.dot(d, dr.gather(mi.Vector3f, self.way, j)), 0)
-                * dr.gather(mi.Float, self.area, j) / far), q
+        c = dr.maximum(-dr.dot(d, dr.gather(mi.Vector3f, self.way, j)), 0)
+        power = c * dr.gather(mi.Float, self.area, j)
+        if self.beam is not None:
+            power += dr.gather(mi.Float, self.beam, j) * dr.clip((self.wide - dr.safe_acos(c)) / (self.wide - self.core), 0, 1)
+        return dr.maximum(dr.dot(d, n), 0) * power / far, q
 
     def pick(self, p, n, sampler, active, count=None):
         """A point on one lamp, and the weight that makes the pick fair."""
@@ -196,7 +223,10 @@ def _unseen(scene, points, ways, stand, rare=0):
     return _each(points, ways, 256, 16, STEP // 16, ask)[:, 0] <= rare
 
 
-def _reference(scene, points, ways):
+def _reference(scene, points, ways, hidden=False):
+    """``hidden`` lamps, such as a beam, are never met by a random ray, so they are asked for directly."""
+    if hidden:
+        return _each(points, ways, 16384, 8192, len(points), _daylight(scene, True))
     path = mi.load_dict({"type": "path", "max_depth": 9, "rr_depth": 5, "hide_emitters": False})
 
     def ask(p, n, s):
@@ -232,16 +262,17 @@ def bake(space, charts, stand, quality="standard", say=lambda text: None):
     good = np.flatnonzero(~hidden)
     for number, channel in enumerate(source.channels()):
         say(f"progress light {number + 1}/{len(source.channels())}")
-        rows = list(source.lamps(channel).values())
+        rows = source.lamps(channel)
+        beams, sun = any(v["type"] == "spot" for v in rows.values()), any(v["type"] == "directional" for v in rows.values())
         if channel != "daylight" and Lamps.fits(rows):
             lamps, per = Lamps(rows), 8
             light = _each(points, ways, spp + spp // 3, per, STEP // per // 2, lambda p, n_, s: _gather(clear, lamps, p, n_, s)) * lamps.colour * source.gains[channel]
         else:
             lit = source.scene([channel], glass=False)
-            light = _each(points, ways, spp, 16, STEP // 16, _daylight(lit, source.exact_daylight or channel != "daylight"))
-        if not source.exact_daylight and len(good):     # a design has few lamps and needs no correction
+            light = _each(points, ways, spp, 16, STEP // 16, _daylight(lit, source.exact_daylight or sun or channel != "daylight"))
+        if not source.exact_daylight and not sun and len(good):    # a design has few lamps and needs no correction
             some = rng.choice(good, min(1500, len(good)), replace=False)
-            exact = np.minimum(_reference(source.scene([channel]), points[some], ways[some]).mean(axis=1), 6).sum()
+            exact = np.minimum(_reference(source.scene([channel]), points[some], ways[some], beams).mean(axis=1), 6).sum()
             light *= exact / max(np.minimum(light[some].mean(axis=1), 6).sum(), 1e-9)
         raw[channel] = light.astype(np.float32)
     total = sum(v.mean(axis=1) for v in raw.values())
@@ -294,11 +325,14 @@ def octahedron(size):
     return d / np.linalg.norm(d, axis=1, keepdims=True)
 
 
-PROBES, PROBE = 16, 96
+PROBES, PROBE, FINE = 16, 96, 3                         # sharp reflections have three times as many pixels each way
+
+
+ROUNDS = 5
 
 
 def probes(space, land):
-    """Small all-round pictures at 16 spots, for reflections: (spots, {channel: pictures})."""
+    """Small all-round pictures at 16 spots, for reflections: (spots, {channel: sharp pictures})."""
     cells = land.cells()
     pick = [int(np.argmin(np.hypot(*(cells - cells.mean(axis=0)).T)))]
     far = np.hypot(*(cells - cells[pick[0]]).T)
@@ -311,22 +345,27 @@ def probes(space, land):
                 else pick[k] for k in range(len(pick))]
     spots = np.column_stack([cells[pick], np.full(len(pick), land.base + 1.3)])
     spots = spots[np.arange(PROBES) % len(spots)]
-    n, per, result = PROBES * PROBE ** 2, 32, {}
-    ways, origin = np.tile(octahedron(PROBE), (PROBES, 1)).astype(np.float32), np.repeat(spots, PROBE ** 2, axis=0).astype(np.float32)
+    size = PROBE * FINE
+    n, per, result = PROBES * size ** 2, 8, {}
+    ways, origin = np.tile(octahedron(size), (PROBES, 1)).astype(np.float32), np.repeat(spots, size ** 2, axis=0).astype(np.float32)
     index = dr.repeat(dr.arange(mi.UInt32, n), per)
     path = mi.load_dict({"type": "path", "max_depth": 8, "rr_depth": 4, "hide_emitters": False})
     for channel in space.source.channels():
         scene, total = space.source.scene([channel]), 0
-        for k in range(6):
+        sun = space.source.sunlit() if channel == "daylight" else None
+        for k in range(ROUNDS):
             s = mi.load_dict({"type": "independent"})
             s.seed(k + 5, n * per)
-            shake = (mi.Vector3f(s.next_1d(), s.next_1d(), s.next_1d()) - .5) * (2.6 / PROBE)
+            shake = (mi.Vector3f(s.next_1d(), s.next_1d(), s.next_1d()) - .5) * (2.2 / size)
             way = dr.normalize(dr.gather(mi.Vector3f, mi.Vector3f(ways.T), index) + shake)
             light = mi.Color3f(path.sample(scene, s, mi.RayDifferential3f(dr.gather(mi.Point3f, mi.Point3f(origin.T), index), way))[0])
+            if sun:
+                light += path.sample(sun, s, mi.RayDifferential3f(dr.gather(mi.Point3f, mi.Point3f(origin.T), index), way))[0]
             out = dr.zeros(mi.Color3f, n)
             dr.scatter_add(out, dr.minimum(dr.select(dr.isfinite(light), light, 0), 40), index)
-            total = total + np.array(out).T / per / 6
-        result[channel] = total.reshape(PROBES, PROBE, PROBE, 3).astype(np.float32)
+            total = total + np.array(out).T / per / ROUNDS
+        pictures = total.reshape(PROBES, size, size, 3).astype(np.float32)
+        result[channel] = np.stack([filtered(v, fast=True) for v in pictures]).astype(np.float32)
     return spots, result
 
 

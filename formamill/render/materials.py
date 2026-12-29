@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 from pathlib import Path
 
 import mitsuba as mi
@@ -69,12 +70,21 @@ class Materials:
         return self.maps[filename]
 
     @staticmethod
+    def made(surface):
+        from .dress import from_recipe
+        return from_recipe(json.loads(surface.recipe))
+
+    @staticmethod
     def bitmap(data):
-        return {"type": "bitmap", "bitmap": mi.Bitmap(np.ascontiguousarray(data, dtype=np.float32)),
+        # Mitsuba refuses a read-only array, and pictures that are shared between materials are read-only.
+        return {"type": "bitmap", "bitmap": mi.Bitmap(np.require(data, np.float32, ["C", "W"])),
                 "raw": True, "wrap_mode": "repeat"}
 
     def paint(self, surface):
         """(colour, roughness, metal) as renderer inputs."""
+        if surface.recipe:
+            own = self.made(surface)
+            return self.bitmap(own.pixels) if own.pixels is not None else rgb(own.color), own.rough, own.metal
         name = surface.name
         base, rough, metal = SURFACES[name]
         rough = surface.roughness or rough
@@ -101,6 +111,8 @@ class Materials:
         if surface.name == "glass":
             return mi.load_dict({"type": "thindielectric", "int_ior": 1.39,
                                  "specular_transmittance": rgb(SURFACES["glass"][0])})
+        if surface.recipe:
+            return mi.load_dict(worn(self.made(surface), relief=self.relief))
         colour, rough, metal = self.paint(surface)
         spec = {"type": "principled", "base_color": colour, "roughness": rough, "metallic": metal}
         if surface.name in FABRICS:
@@ -123,3 +135,13 @@ class Materials:
             bitmap["to_uv"] = mi.ScalarTransform3f.scale([scale, scale])
         # Heights are per metre of texture coordinate, so a tiled map needs its own size back.
         return {"type": "bumpmap", "height": bitmap, "scale": RELIEF[name], "bsdf": spec}
+
+
+def worn(own, override=None, relief=True):
+    """A finished surface (``dress.Dress``) as renderer input. ``override`` is one flat colour instead of its picture."""
+    colour = rgb(override) if override is not None else rgb(own.color) if own.pixels is None else Materials.bitmap(own.pixels)
+    spec = {"type": "principled", "base_color": colour, "roughness": own.rough if own.gloss is None else Materials.bitmap(own.gloss[..., None]),
+            "metallic": own.metal, "specular": own.specular}
+    if own.height is None or not relief:                 # relief costs a processor up to 70% more time
+        return spec
+    return {"type": "bumpmap", "height": Materials.bitmap(own.height[..., None]), "scale": 1., "bsdf": spec}

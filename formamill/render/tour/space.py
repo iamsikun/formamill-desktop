@@ -8,7 +8,13 @@ import mitsuba as mi
 import numpy as np
 
 from ..device import on_gpu
+from ..dress import library_dress
+from ..palette import RELIEF
 from ..surfaces import Surface, linear
+
+GLOSS = {"planks": .30, "parquet": .28}                 # as in skp_stage
+
+FLOORS = ("planks", "parquet", "plain", "marble", "concrete", "keep")
 
 CHANNELS = ("daylight", "ceiling", "cabinet")          # what the viewer can dim. Other lamps join the ceiling
 
@@ -24,6 +30,8 @@ class Paint:
     glass: bool = False
     target: int | None = None                           # which changeable surface this belongs to
     metres: float = 1.                                  # size of one picture for finishes that replace it
+    relief: float = 0.                                  # height of the fine detail in metres, drawn from the picture
+    vary: float = 0.                                    # how uneven the gloss is
 
 
 @dataclass
@@ -42,6 +50,8 @@ class Space:
     source: object                                      # gives scenes and lamps, see Sketch and Design
     starts: list = field(default_factory=list)          # cameras the author saved: {"eye", "target", "name"}
     parts: list = field(default_factory=lambda: [{"id": "", "name": "", "size": ""}])
+    window: bool = True                                 # show the view outside darker than its light, as a photographer does
+    rims: list = field(default_factory=list)            # rounded edges for looks, see edges.lines
     whole: np.ndarray | None = None                     # triangles kept even when hidden, so parts can move apart
     targets: list = field(default_factory=list)         # {"id", "label", "swatch", "choices"}
 
@@ -89,6 +99,7 @@ def dim(spec, k):
 class _Source:
     """What both kinds of project can do: build a renderable scene with chosen lights."""
     solids = False                                      # are all shapes closed, so that nobody sees their inside?
+    apart = False                                       # leave the sun out of scenes with panes, see ``sunlit``
     exact_daylight = False                              # needs lamps sampled at the first point, for a sun
 
     def __init__(self):
@@ -103,16 +114,27 @@ class _Source:
             self._shapes = self._build()
         return {k: v for k, (v, pane) in self._shapes.items() if glass or not pane}
 
+    def sunlit(self, k=1.):
+        """A sun that must be worked out apart, see SkpStage.sunlit. None when the ordinary scene holds it."""
+        return None
+
     def scene(self, channels=(), *, glass=True, levels=None):
         spec = {"type": "scene", **self.shapes(glass)}
         for c in channels:
             k = self.gains[c] * (1 if levels is None else levels[c])
             if k > 0:
-                spec.update({f"{c}-{n}": dim(row, k) for n, row in self.lamps(c).items()})
+                spec.update({f"{c}-{n}": dim(row, k) for n, row in self.lamps(c).items() if not (glass and self.apart and row["type"] == "directional")})
         return mi.load_dict(spec)
 
 
 class Sketch(_Source):
+    apart = True
+
+    def sunlit(self, k=1.):
+        sun = self.lamps("daylight").get("sun")
+        k *= self.gains["daylight"]
+        return mi.load_dict({"type": "scene", **self.shapes(False), "sun": dim(sun, k)}) if sun and k > 0 else None
+
     def __init__(self, stage, objects):
         super().__init__()
         self.stage, self.objects = stage, objects
@@ -158,17 +180,26 @@ class Design(_Source):
         return self.set.flat_scene("interior")
 
 
-def from_sketch(stage, objects, pages, targets=()):
+def sample(key, own=None, pictures=None):
+    """A library material a visitor can try on a surface."""
+    return _worn(library_dress(key, own, pictures), False, None)
+
+
+def _worn(own, glass, target):
+    """A photo's surface as a paint."""
+    return Paint(own.color, own.pixels, own.alpha, own.rough, own.metal, own.specular, glass, target, own.metres or 1., own.relief, own.vary)
+
+
+def from_sketch(stage, objects, pages, targets=(), window=True):
     """``targets`` rows carry a material index, or "floor", as their id."""
-    from .. import guess
     info = stage.scene.info["materials"]
     place = {t["id"]: n for n, t in enumerate(targets)}
     paints = []
     for i, m in enumerate(info):
-        rough, metal, specular = guess.surface(m["name"], stage.recipe["materials"].get(m["name"]))
-        pixels, alpha = stage._picture(m) if "picture" in m else (None, None)
-        paints.append(Paint(tuple(np.clip(linear(np.asarray(m["color"]) / 255), 0, .88)), pixels, alpha if pixels is not None else None,
-                            rough, metal, specular, m["opacity"] < .95, place.get(i)))
+        if (own := stage.dresses.get(i)) is None:        # on a hidden layer
+            paints.append(Paint(tuple(np.clip(linear(np.asarray(m["color"]) / 255), 0, .88)), glass=m["opacity"] < .95))
+        else:
+            paints.append(_worn(own, m["opacity"] < .95, place.get(i)))
     plain, sky, ground = len(paints), len(paints) + 1, len(paints) + 2
     paints += [Paint(), Paint((.8, .79, .77), rough=1., specular=0.), Paint(rough=.42, target=place.get("floor"))]
     out, glass = _Collect(), stage._glass
@@ -177,12 +208,31 @@ def from_sketch(stage, objects, pages, targets=()):
         if front < 0 and glass(back):
             a = back
         out.add(*data, a, b if b >= 0 and not glass(b) else -1)
+    parts = [{"id": "", "name": "", "size": ""}]
+    if stage.extra:
+        known = {}
+        parts.append({"id": "decoration", "name": "", "size": ""})
+        for data, finish in stage.extra.values():
+            if finish not in known:
+                known[finish] = len(paints)
+                paints.append(painted(stage.library, Surface(finish)))
+            out.add(*data, known[finish], part=1)
     if stage.floor is not None:
         n, name = len(stage.floor), stage.recipe["floor"]
         name = "plain" if name == "keep" or stage.found["add_floor"] and name == "planks" else name
         size = {"planks": 1.942, "parquet": 3.4}.get(name, 2.4)
-        colour = stage.library.paint(Surface(name))[0]
-        if colour["type"] == "bitmap":
+        if name not in FLOORS:
+            own = library_dress(name, stage.recipe["own"], stage.recipe["pictures"])
+            paints[ground], size = _worn(own, False, place.get("floor")), own.metres or 1.
+            colour = {"type": ""}
+        else:
+            colour = stage.library.paint(Surface(name))[0]
+            paints[ground].rough = GLOSS.get(name, paints[ground].rough)
+            paints[ground].relief = RELIEF.get(name, 0.)
+            paints[ground].vary = .1 if name in RELIEF else 0.
+        if not colour["type"]:
+            pass
+        elif colour["type"] == "bitmap":
             paints[ground].pixels, paints[ground].metres = np.array(colour["bitmap"])[..., :3], size
         else:
             paints[ground].color = tuple(np.ravel(colour["value"]))
@@ -192,17 +242,21 @@ def from_sketch(stage, objects, pages, targets=()):
         a, b, c, d, h = x0 - .1, y0 - .1, x1 + .1, y1 + .1, stage.found["ceiling"]
         out.add([[a, b, h], [a, d, h], [c, d, h], [c, b, h]], np.tile([0., 0, -1], (4, 1)), np.zeros((4, 2)), [[0, 1, 2], [0, 2, 3]], sky)
     return Space(**out.done(), paints=paints, box=((x0, y0), (x1, y1)), base=stage.found["base"], ceiling=stage.found["ceiling"],
-                 source=Sketch(stage, objects), starts=[p for p in pages if not p.get("blocked")], targets=list(targets))
+                 source=Sketch(stage, objects), parts=parts, window=window, starts=[p for p in pages if not p.get("blocked")], targets=list(targets),
+                 rims=[(rim, stage.dresses[front].edge) for rim, front in stage.rims.values()])
 
 
 def painted(library, surface, target=None):
     """One of FormaMill's own finishes as a paint."""
     from ..palette import FABRICS, SURFACES, TEXTURES
+    if surface.recipe:
+        return _worn(library.made(surface), False, target)
     colour, _, metal = library.paint(surface)
     bitmap = colour["type"] == "bitmap"
     return Paint((.5, .5, .5) if bitmap else tuple(np.ravel(colour["value"])), np.array(colour["bitmap"])[..., :3] if bitmap else None, None,
                  surface.roughness or SURFACES[surface.name][1], metal, .2 if surface.name in FABRICS else .5, surface.name == "glass", target,
-                 TEXTURES[surface.name][1] * surface.grain_scale if surface.name in TEXTURES else 1.)
+                 TEXTURES[surface.name][1] * surface.grain_scale if surface.name in TEXTURES else 1.,
+                 RELIEF.get(surface.name, 0.) if bitmap else 0., .12 if bitmap else 0.)
 
 
 def from_design(stage, targets=()):

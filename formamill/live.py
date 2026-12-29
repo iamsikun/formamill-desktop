@@ -19,7 +19,7 @@ from .meshes import placed
 from .render import PRESETS, boards
 from .render.palette import SURFACES, TEXTURES, TIMES
 from .render.solids import board_mesh
-from .render.surfaces import ASSETS, Surface, finish, linear, model_uv, named, texture_uv
+from .render.surfaces import ASSETS, Surface, finish, linear, model_uv, named, texture_uv, textured
 
 KEY = np.array([-.42, -.62, .66]) / np.linalg.norm([-.42, -.62, .66])
 MARGIN = 900                             # mm of floor around the furniture
@@ -41,7 +41,7 @@ def _shade(surface, normals, light, occlusion=None):
     level = (.58 + .22 * n[:, 2:]) * sky + .52 * np.maximum(n @ KEY, 0)[:, None] * key
     if occlusion is not None:
         level = level * occlusion[:, None]
-    if surface.name not in TEXTURES:
+    if not textured(surface):
         level = level * np.asarray(surface.color or SURFACES[surface.name][0])
     return (np.clip(level, 0, 1) ** (1 / 2.2) * 255).round().astype(np.uint32)
 
@@ -49,6 +49,11 @@ def _shade(surface, normals, light, occlusion=None):
 @lru_cache(maxsize=24)
 def texture(surface, edge=512):
     """(width, height, RGB bytes, bottom row first) of a finish with a pattern, or None."""
+    if surface.recipe:
+        import json
+        from .render.recipes import pictures
+        data = pictures(json.loads(surface.recipe), edge).color
+        return edge, edge, (np.clip(data, 0, 1) ** (1 / 2.2) * 255).round().astype(np.uint8)[::-1].tobytes()
     if surface.name not in TEXTURES:
         return None
     from PIL import Image
@@ -128,8 +133,9 @@ def batches(compiled, *, realistic=True):
     if realistic:
         operations = {op["operation_id"]: op for op in compiled["operations"]}
         overrides, swatches = look.get("finishes", {}), compiled.get("visual_materials", {})
+        materials = visual.get("materials", {})
         for row in boards(compiled):
-            surface = finish(row, swatches, overrides)
+            surface = finish(row, swatches, overrides, materials)
             if surface.name == "glass":
                 continue                 # the engine already draws the panes transparent
             pos, normal, uv = _board(row, operations)
@@ -141,14 +147,14 @@ def batches(compiled, *, realistic=True):
         if row["part"] == "item":
             boxes.append((low, high))
         for name, pos, normal, local in shapes:
-            surface = named(name)
-            uv = texture_uv(surface, model_uv(local), row["id"]) if surface.name in TEXTURES else np.zeros((len(pos), 2))
+            surface = named(name, visual.get("materials", {}))
+            uv = texture_uv(surface, model_uv(local), row["id"]) if textured(surface) else np.zeros((len(pos), 2))
             groups[surface].append((pos, normal, uv))
     result = []
     for surface, rows in groups.items():
         pos, normal, uv = (np.vstack([r[k] for r in rows]) for k in range(3))
         result.append({"surface": surface, "points": pos, "colours": _shade(surface, normal, light),
-                       "uv": uv if surface.name in TEXTURES else None, "floor": False})
+                       "uv": uv if textured(surface) else None, "floor": False})
     if realistic and boxes:
         floor = PRESETS[look.get("room", "daylight")]["floor"]
         surface, pos, colours, uv = _floor(floor, boxes, light)

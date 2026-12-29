@@ -31,6 +31,12 @@ def _bytes(light, scale):
     return (np.clip(light / scale, 0, 1) ** (1 / 2.2) * 255 + .5).astype(np.uint8)
 
 
+def _wide(light, scale):
+    """Pictures for reflections. Lamps are far brighter than a wall and must still shine, so bright values are pressed together."""
+    k = np.maximum(light, 0) / scale
+    return (np.clip(k / (1 + k), 0, .98) ** (1 / 2.2) * 255 + .5).astype(np.uint8)
+
+
 def _join(pos, uv, normal, light, paint, part, grid):
     """Join corners of small things that are closer than ``grid``, and drop triangles that collapse."""
     if not len(pos):
@@ -67,11 +73,11 @@ def _unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
 
-def _picture(paint, metres):
-    """(file, size) small enough for how large one picture is in the room."""
+def _picture(paint, metres, most=2048):
+    """A file small enough for how large one picture is in the room."""
     image = np.clip(encode(paint.pixels), 0, 1)
     h, w = image.shape[:2]
-    want = min(max(w, h), 2048, max(32, metres * (1100 if metres > .6 else 2200)))
+    want = min(max(w, h), most, max(32, metres * (1100 if metres > .6 else 2200)))
     image = Image.fromarray((image * 255 + .5).astype(np.uint8))
     if paint.alpha is not None:
         image.putalpha(Image.fromarray((paint.alpha[..., 0] * 255).astype(np.uint8)))
@@ -130,6 +136,8 @@ def geometry(space, land, soft, charts, light, spots, reflections, sky):
     span = np.maximum(hi - lo, 1e-6)
     place = lambda p: np.rint((p - lo) / span * 65535).clip(0, 65535).astype(int)                    # noqa: E731
     w, h = charts.size
+    # Leaves have no stored light of their own. They get a little less than the usual light of the room.
+    shade = np.repeat([.6 * float(np.median(pages[c][0][measured].mean(axis=1))) / scale[c] if c in pages and measured.any() else 0. for c in CHANNELS], 3)
     rows, pictures, index, base, first = [], [], [], 0, 0
     columns = {k: [] for k in "pnuab"}
     for m in paints:
@@ -146,7 +154,7 @@ def geometry(space, land, soft, charts, light, spots, reflections, sky):
         k = leaves[space.front[leaves] == m]
         if len(k):
             f = space.tri[k].ravel()
-            parts.append((space.pos[f].astype(float), space.normal[f].astype(float), space.uv[f].astype(float), None, np.full((len(f), 9), .2),
+            parts.append((space.pos[f].astype(float), space.normal[f].astype(float), space.uv[f].astype(float), None, np.tile(shade, (len(f), 1)),
                           np.arange(len(f)).reshape(-1, 3), np.repeat(space.part[k], 3)))
         all_uv = np.concatenate([p[2] for p in parts])
         a, b, start = all_uv.min(axis=0), np.maximum(all_uv.max(axis=0), all_uv.min(axis=0) + 1e-6), first
@@ -171,6 +179,8 @@ def geometry(space, land, soft, charts, light, spots, reflections, sky):
             first += same.size
         paint = space.paints[m]
         row = {"f": start, "n": first - start, "u": [*map(float, a), *map(float, b - a)], "s": [float(paint.rough), float(paint.metal), float(paint.specular)]}
+        if paint.relief or paint.vary:
+            row["b"] = [round(float(min(paint.relief, .004)), 6), round(float(paint.vary), 4)]
         if paint.pixels is not None:
             row["t"] = len(pictures)
             pictures.append(_picture(paint, float(np.sqrt(wide / max(flat, 1e-9)))))
@@ -188,45 +198,63 @@ def geometry(space, land, soft, charts, light, spots, reflections, sky):
     clear = np.zeros(len(gp))
     owner = np.zeros(len(gp), int)
     if len(gi):
-        shade = np.array([.62 + .38 * np.mean(space.paints[m].color) for m in g_paint])
-        clear[gi.ravel()], owner[gi.ravel()] = np.repeat(shade, 3), np.repeat(g_part, 3)
+        tone = np.array([.62 + .38 * np.mean(space.paints[m].color) for m in g_paint])
+        clear[gi.ravel()], owner[gi.ravel()] = np.repeat(tone, 3), np.repeat(g_part, 3)
     blobs.put("gp", np.column_stack([place(gp), owner]) if len(gp) else np.zeros((0, 4)), "<u2")
     blobs.put("gn", np.column_stack([np.rint(_unit(gn) * 127), np.rint(clear * 127)]) if len(gp) else np.zeros((0, 4)), "i1")
     blobs.put("gi", gi, "<u4")
     glow, lamps = _glow(space)
     blobs.put("lp", glow, "<f4")
+    from ..edges import lines
+    from .light import CAP, FINE, PROBE, octahedron
+    edges = lines(space.rims, (np.array([*space.box[0], space.base]) - .3, np.array([*space.box[1], space.ceiling]) + .3))
+    blobs.put("ep", np.column_stack([place(edges[:, :3]), place(edges[:, 3:6])]), "<u2")
+    blobs.put("en", np.column_stack([np.rint(edges[:, 6:9] * 127), np.rint(edges[:, 12:] * 1e4), np.rint(edges[:, 9:12] * 127), np.zeros((len(edges), 1))]), "i1")
     shapes = blobs.size
     for c in channels:
         blobs.put("L" + c, webp(_bytes(pages[c][0], scale[c]), 95))
-    from .light import CAP, PROBE, octahedron
-    ways, strength = octahedron(PROBE).astype(np.float32), {c: max(float(np.percentile(reflections[c], 99.5)), 1e-4) for c in channels}
-    dots, seen, soft_steps = ways @ ways.T, np.concatenate([reflections[c] for c in channels]), []       # (channel and spot, y, x, 3)
+    ways, strength = octahedron(PROBE).astype(np.float32), {c: max(float(np.percentile(reflections[c], 98)), 1e-4) for c in channels}
+    dots, sharp_ones = ways @ ways.T, np.concatenate([reflections[c] for c in channels])                 # (channel and spot, y, x, 3)
+    seen, soft_steps = sharp_ones.reshape(len(sharp_ones), PROBE, FINE, PROBE, FINE, 3).mean(axis=(2, 4)), []
     table = seen.astype(np.float32).transpose(1, 2, 0, 3).reshape(PROBE * PROBE, -1)
-    for sharp in (900., 60., 14.):
+    for sharp in (60., 14.):
         weight = np.exp(sharp * (dots - 1))
         weight[weight < 1e-9] = 0                       # Intel processors are a hundred times slower with numbers this close to zero
         weight /= weight.sum(axis=1, keepdims=True)
         soft_steps.append((weight @ table).reshape(PROBE, PROBE, -1, 3).transpose(2, 0, 1, 3))
-    for k, c in enumerate(channels):                    # three softness steps side by side, one row per spot
-        own = slice(k * len(reflections[c]), (k + 1) * len(reflections[c]))
-        blobs.put("R" + c, webp(_bytes(np.concatenate([np.concatenate(step[own]) for step in soft_steps], axis=1), strength[c]), 92))
+    square = lambda v: np.concatenate([np.concatenate(v[i:i + 4], axis=1) for i in range(0, 16, 4)])      # noqa: E731
+    for k, c in enumerate(channels):                    # 4 x 4 spots, sharp at the left, the two soft steps at the right
+        own, a = slice(k * 16, (k + 1) * 16), PROBE * 4
+        sheet = np.zeros((a * FINE, a * (FINE + 1), 3), np.float32)
+        sheet[:, :a * FINE] = square(sharp_ones[own])
+        for step, v in enumerate(soft_steps):
+            sheet[step * a:(step + 1) * a, a * FINE:] = square(v[own])
+        blobs.put("R" + c, webp(_wide(sheet, strength[c]), 90))
     bright = min(max(float(np.percentile(sky, 99.8)), 1e-4), CAP)
     blobs.put("sky", webp(_bytes(sky, bright), 90))
     surfaces = []
+    known, spot = {}, anchors(space)
     for n, target in enumerate(space.targets):          # an exact wood or stone brings its own picture
         choices = []
         for choice in target["choices"]:
             row = {k: choice[k] for k in ("name", "paint", "stain", "swatch") if k in choice}
             if (paint := choice.get("material")) is not None:
-                row["t"], row["m"] = len(pictures), float(paint.metres)
-                pictures.append(_picture(paint, paint.metres))
+                key = choice.get("key", id(paint))
+                if paint.pixels is None:
+                    row["paint"] = "#" + "".join(f"{int(v * 255 + .5):02x}" for v in np.clip(encode(np.asarray(paint.color)), 0, 1))
+                else:
+                    if key not in known:
+                        known[key] = len(pictures)
+                        pictures.append(_picture(paint, paint.metres, 2048 if "key" not in choice else 768))
+                    row["t"], row["m"] = known[key], float(paint.metres)
+                row["s"], row["b"] = [float(paint.rough), float(paint.metal), float(paint.specular)], [round(float(min(paint.relief, .004)), 6), round(float(paint.vary), 4)]
             choices.append(row)
-        surfaces.append({"id": n, "label": target["label"], "swatch": target["swatch"], "choices": choices})
+        surfaces.append({"id": n, "label": target["label"], "swatch": target["swatch"], "choices": choices, **({"at": spot[n]} if n in spot else {})})
     for i, data in enumerate(pictures):
         blobs.put(f"t{i}", data)
     reach, (a, b) = land.reach, space.box
     head = {"lo": lo.tolist(), "span": span.tolist(), "rows": rows, "lamps": lamps, "light": [scale.get(c, 0) for c in CHANNELS],
-            "probe": [strength.get(c, 0) for c in CHANNELS], "sky": bright, "at": spots.tolist(), "page": [w, h],
+            "edges": len(edges), "probe": [strength.get(c, 0) for c in CHANNELS], "sky": bright, "at": spots.tolist(), "page": [w, h],
             "room": [*map(float, a), float(space.base), *map(float, b), float(space.ceiling)], "surfaces": surfaces,
             "grid": {"w": reach.shape[1], "h": reach.shape[0], "x": land.x, "y": land.y, "c": CELL,
                      "bits": np.packbits(reach).tobytes().hex()}, "blobs": blobs.meta, "geo": shapes}
@@ -234,6 +262,25 @@ def geometry(space, land, soft, charts, light, spots, reflections, sky):
     head["lift"] = float(.3 * np.percentile(total, 75)) if len(total) else 0.
     data = b"".join(blobs.rows)
     return head, data[:shapes], data[shapes:], {"triangles": first // 3, "corners": base, "texel_mm": round(charts.texel * 1000)}
+
+
+def anchors(space):
+    """{changeable surface: [x, y, z, facing x, y, z]}, a spot worth a close look: large, and between knee and eye height."""
+    owner = np.array([-1 if p.target is None else p.target for p in space.paints])[space.front]
+    result = {}
+    for n in range(len(space.targets)):
+        tri = space.tri[(owner == n) & ~space.glass]
+        if not len(tri):
+            continue
+        p = space.pos[tri].astype(float)
+        cross, middle = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p.mean(axis=1)
+        size, high = np.linalg.norm(cross, axis=1), middle[:, 2] - space.base
+        size *= np.where((high > .4) & (high < 1.7), 1., .05)
+        k = int(np.argmax(size))
+        n_ = cross[k] / max(np.linalg.norm(cross[k]), 1e-9)
+        n_ = n_ if n_ @ space.normal[tri[k]].mean(axis=0) > 0 else -n_
+        result[n] = [round(float(v), 3) for v in (*middle[k], *n_)]
+    return result
 
 
 def moves(space):

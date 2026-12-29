@@ -10,8 +10,10 @@ from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets as Qt
 
 from ...render.guess import KINDS
-from ...render import offer
+from ...render import offer, recipes
+from ...render.library import Library, words as material_name
 from ...render.offer import PICTURED
+from .material_picker import MaterialPicker, group_of, icon
 from .render_jobs import JobWindow, copy_folder, open_path, save_folder, section, slider
 from .render_session import copy_output
 from .render_share import LIGHT, describe_contents, file_language
@@ -22,12 +24,18 @@ KIND = {None: ("Not sure", "未识别", "未辨識"), "mirror": ("Mirror", "镜�
         "brass": ("Brass", "黄铜", "黃銅"), "steel": ("Metal", "金属", "金屬"), "marble": ("Stone", "石材", "石材"),
         "tile": ("Tile", "瓷砖", "瓷磚"), "gloss": ("Gloss paint", "亮面漆", "亮面漆"), "leather": ("Leather", "皮革", "皮革"),
         "fabric": ("Fabric", "布料", "布料"), "concrete": ("Concrete or plaster", "水泥或石膏", "水泥或石膏"),
-        "wood": ("Wood", "木材", "木材"), "paper": ("Paper", "纸", "紙"), "foliage": ("Plants", "植物", "植物")}
+        "wood": ("Wood", "木材", "木材"), "paint": ("Matt paint", "哑光漆", "霧面漆"), "paper": ("Paper", "纸", "紙"), "foliage": ("Plants", "植物", "植物")}
 FLOORS = {"planks": ("Oak boards", "木地板", "木地板"), "parquet": ("Herringbone", "人字拼", "人字拼"), "plain": ("Plain", "素色", "素色"),
           "marble": ("Marble", "大理石", "大理石"), "concrete": ("Concrete", "混凝土", "混凝土"), "keep": ("Add none", "不添加", "不加入")}
 QUALITY = {"standard": "1920 px", "fine": "3840 px", "draft": "960 px"}
+SUN = {"auto": ("Automatic", "自动", "自動"), "morning": ("Morning", "早晨", "早晨"), "midday": ("Midday", "正午", "正午"), "low": ("Late afternoon", "傍晚", "傍晚"),
+       "none": ("Cloudy, no sun", "阴天，无直射阳光", "陰天，無直射陽光")}
+LAMP = {"file": ("As in the file", "按文件设置", "依檔案設定"), "warm": ("Warm", "暖色", "暖色"), "neutral": ("Neutral", "中性", "中性"), "cool": ("Cool", "冷色", "冷色")}
+FRAMING = {"saved": ("As saved in the file", "按文件中的场景", "依檔案中的場景"), "straight": ("Straight verticals", "垂直线校正", "垂直線校正"),
+           "eye": ("Eye level", "人眼高度", "人眼高度"), "detail": ("Close-up", "近景特写", "近景特寫")}
 SHAPES = ("16:9", "3:2", "4:3", "1:1", "4:5", "9:16")
 SCENE = QtCore.Qt.UserRole
+MORE, NONE = ":more", ":none"                           # entries of the material list that are not materials
 
 
 def report_text(manifest):
@@ -47,10 +55,11 @@ def report_text(manifest):
 
 
 class SkpPhotos(JobWindow):
-    def __init__(self, parent, executable, source, cache):
+    def __init__(self, parent, executable, source, cache, library=None, project=None):
         super().__init__(parent, executable, tr("Photograph SketchUp file", "拍摄 SketchUp 文件", "拍攝 SketchUp 檔案"), "FMSkpPhotos")
         self.source, self.cache, self.manifest = Path(source), Path(cache), None
-        self.kinds, self.drawn = {}, None
+        self.kinds, self.drawn = {}, None                # material name in the file: a kind or a library material
+        self.library, self.project = library or Library(), project
         self.caption = plain(self.source.name)
         self.caption.setProperty("role", "title")
         self.left.addWidget(self.caption)
@@ -97,6 +106,22 @@ class SkpPhotos(JobWindow):
         form.addWidget(self.exposure)
         self.true = Qt.QCheckBox(tr("True colours, for comparing finishes", "真实色彩，便于比对饰面", "真實色彩，便於比對飾面"))
         form.addWidget(self.true)
+        self.camera = Qt.QWidget()
+        rows = Qt.QVBoxLayout(self.camera)
+        rows.setContentsMargins(0, 0, 0, 0)
+        form.addWidget(self.camera)
+        rows.addWidget(plain(tr("Framing", "构图", "構圖")))
+        self.compose = self._listed(FRAMING, "FMSkpFraming")
+        rows.addWidget(self.compose)
+        rows.addWidget(plain(tr("Background blur", "背景虚化", "背景模糊")))
+        self.blur = slider(0, 100, 0, lambda *_: None)
+        rows.addWidget(self.blur)
+        rows.addWidget(plain(tr("Glow around lamps", "灯具光晕", "燈具光暈")))
+        self.glow = slider(0, 300, 100, lambda *_: None)
+        rows.addWidget(self.glow)
+        self.window_view = Qt.QCheckBox(tr("Keep the view through windows visible", "保留窗外景色", "保留窗外景色"))
+        self.window_view.setChecked(True)
+        form.addWidget(self.window_view)
 
         self.story = Qt.QWidget()
         rows = Qt.QVBoxLayout(self.story)
@@ -118,6 +143,8 @@ class SkpPhotos(JobWindow):
         self.places.itemChanged.connect(self._worded)
         self.worded = {}
         rows.addWidget(self.places)
+        self.measure = Qt.QCheckBox(tr("Visitors can measure sizes", "访客可测量尺寸", "訪客可測量尺寸"))
+        rows.addWidget(self.measure)
         self.living = Qt.QWidget()
         rows = Qt.QVBoxLayout(self.living)
         rows.setContentsMargins(0, 0, 0, 0)
@@ -137,19 +164,35 @@ class SkpPhotos(JobWindow):
         self.repaint.setMaximumHeight(150)
         self.repaint.itemChanged.connect(self._limit)
         rows.addWidget(self.repaint)
+        self.offer_own = Qt.QCheckBox(tr("Also offer my own materials", "同时提供我的材质", "同時提供我的材質"))
+        self.offer_own.setToolTip(tr("Their names are shown to the customer.", "客户会看到材质名称。", "客戶會看到材質名稱。"))
+        rows.addWidget(self.offer_own)
 
         form.addWidget(section(tr("Light, guessed where the file has none", "灯光，缺少时自动补充", "燈光，缺少時自動補充")))
         self.lamps = Qt.QVBoxLayout()
         form.addLayout(self.lamps)
         self.lights = {}
+        grid = Qt.QGridLayout()
+        self.sun, self.lamp_colour = self._listed(SUN, "FMSkpSun"), self._listed(LAMP, "FMSkpLamps")
+        for i, (label, widget) in enumerate(((tr("Sun", "阳光", "陽光"), self.sun), (tr("Lamp colour", "灯光色温", "燈光色溫"), self.lamp_colour))):
+            grid.addWidget(plain(label), 0, i)
+            grid.addWidget(widget, 1, i)
+        form.addLayout(grid)
         form.addWidget(section(tr("Floor and ceiling, if missing", "缺少时添加地面和天花", "缺少時加入地面和天花")))
         self.floor = Qt.QComboBox()
         for key, words in FLOORS.items():
             self.floor.addItem(tr(*words), key)
+        for key in ("boards-grey", "tile-stone", "terrazzo"):
+            self.floor.addItem(material_name(key, self.library.all()[key], file_language()), key)
         form.addWidget(self.floor)
         self.ceiling = Qt.QCheckBox(tr("Ceiling", "天花", "天花"))
         self.ceiling.setChecked(True)
         form.addWidget(self.ceiling)
+        self.edges = Qt.QCheckBox(tr("Soften sharp edges slightly", "轻微倒圆锐边", "輕微倒圓銳邊"))
+        self.edges.setChecked(True)
+        form.addWidget(self.edges)
+        self.decor = Qt.QCheckBox(tr("Add a vase, books and a bowl as decoration", "添加花瓶、书和碗作为装饰", "加入花瓶、書和碗作為裝飾"))
+        form.addWidget(self.decor)
         form.addWidget(section(tr("Materials", "材质", "材質")))
         self.materials = Qt.QTableWidget(0, 2)
         self.materials.setHorizontalHeaderLabels([tr("In the file", "文件中", "檔案中"), tr("Treat as", "按此处理", "依此處理")])
@@ -157,6 +200,10 @@ class SkpPhotos(JobWindow):
         self.materials.verticalHeader().hide()
         self.materials.setMinimumHeight(190)
         form.addWidget(self.materials)
+        self.confirm = plain(tr("A question mark is a guess. Choosing a material confirms it, also for later files with the same name.",
+                                "问号表示推测。选择后即确认，以后同名材质也会沿用。", "問號表示推測。選擇後即確認，之後同名材質也會沿用。"))
+        self.confirm.setProperty("role", "hint")
+        form.addWidget(self.confirm)
         self.report = plain()
         self.report.setProperty("role", "hint")
         form.addWidget(self.report)
@@ -172,10 +219,19 @@ class SkpPhotos(JobWindow):
         self.make.setEnabled(False)
         self.preview()
 
+    @staticmethod
+    def _listed(rows, name):
+        box = Qt.QComboBox(objectName=name)
+        for key, text in rows.items():
+            box.addItem(tr(*text), key)
+        return box
+
     # ------------------------------------------------------------------ settings
     def look(self):
         """The part of a job that changes the scene itself."""
-        job = {"floor": self.floor.currentData(), "ceiling": self.ceiling.isChecked(), "materials": dict(self.kinds)}
+        job = {"floor": self.floor.currentData(), "ceiling": self.ceiling.isChecked(), "materials": dict(self.kinds),
+               "sun": self.sun.currentData(), "lamps": self.lamp_colour.currentData(), "edges": self.edges.isChecked(), "decor": self.decor.isChecked()}
+        job.update(self.library.job({*self.kinds.values(), job["floor"]}))
         if self.lights:
             job["lights"] = {k: box.isChecked() for k, (box, _) in self.lights.items()}
             job["strength"] = {k: round((bar.value() / 100) ** 2, 3) for k, (_, bar) in self.lights.items()}
@@ -188,8 +244,11 @@ class SkpPhotos(JobWindow):
     def order(self):
         mode = self.kind.currentData()
         job = {"mode": mode, **self.look(), "scenes": self.ticked(), "quality": self.quality.currentData(), "aspect": self.shape.currentData(),
-               "exposure": self.exposure.value() / 10, "tone": "true" if self.true.isChecked() else "photo", "language": file_language()}
-        if mode != "photos":
+               "exposure": self.exposure.value() / 10, "tone": "true" if self.true.isChecked() else "photo", "language": file_language(),
+               "window": self.window_view.isChecked()}
+        if mode == "photos":
+            job.update(compose=self.compose.currentData(), blur=self.blur.value() / 100, glow=self.glow.value() / 100)
+        else:
             rows = (self.repaint.item(i) for i in range(self.repaint.count()))
             job["repaint"] = [r.data(SCENE) for r in rows if r.checkState() == QtCore.Qt.Checked]
         if mode == "living":
@@ -211,7 +270,13 @@ class SkpPhotos(JobWindow):
             raise ValueError(tr("Tick 1 to 12 scenes for a tour.", "漫游请勾选 1 到 12 个场景。", "漫遊請勾選 1 到 12 個場景。"))
         else:
             job["places"] = [{"scene": n, **{k: v for k, v in self.worded.get(n, {}).items() if v}} for n in scenes]
-        rows = targets(self.manifest["materials"], job["repaint"], file_language())
+        job["measure"] = self.measure.isChecked()
+        if self.offer_own.isChecked():
+            mine = {k: v for k, v in self.library.all().items() if k in self.library.own or k in self.library.pictures}
+            job["mine"] = [{"key": k, "name": material_name(k, v), "group": v["group"], "order": v.get("product", ""), "swatch": self._mean(v)} for k, v in mine.items()]
+            more = self.library.job(mine)
+            job["own"], job["pictures"] = {**job["own"], **more["own"]}, {**job["pictures"], **more["pictures"]}
+        rows = targets(self.manifest["materials"], job["repaint"], file_language(), library=True, mine=job.get("mine", ()))
         job.update(title=self.heading.text().strip(), folder=True, offer=offer.make_file(self._digest(), rows, self._key()))
         return job
 
@@ -264,6 +329,9 @@ class SkpPhotos(JobWindow):
         self.living.setVisible(kind == "living")
         self.story.setVisible(kind == "tour")
         self.repainting.setVisible(kind != "photos")
+        self.camera.setVisible(kind == "photos")
+        self.window_view.setVisible(kind != "living")
+        self.offer_own.setVisible(kind == "tour" and bool(self.library.own or self.library.pictures))
         self.shape.setEnabled(kind != "tour")            # a tour has one wide shape that fits every screen
         self.true.setEnabled(kind != "tour")
         self._count_changed()
@@ -339,7 +407,7 @@ class SkpPhotos(JobWindow):
             self.lamps.addWidget(box)
             self.lamps.addWidget(bar)
             self.lights[row["id"]] = box, bar
-        rows = [m for m in self.manifest["materials"] if not m["glass"]]
+        rows, recalled = [m for m in self.manifest["materials"] if not m["glass"]], 0
         self.materials.setRowCount(len(rows))
         if any(r["id"] == "added_floor" for r in self.manifest["guesses"]):
             self._offer("floor", tr("Added floor", "添加的地面", "加入的地面"), PICTURED["planks"])
@@ -348,14 +416,42 @@ class SkpPhotos(JobWindow):
             item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
             item.setToolTip(f"{row['name']}  ·  {row['area_m2']} m²")
             self.materials.setItem(i, 0, item)
-            box = Qt.QComboBox()
-            for key in (None, *KINDS):
-                box.addItem(tr(*KIND[key]), key)
-            box.setCurrentIndex(box.findData(row["kind"]) if row["kind"] else 0)
-            box.currentIndexChanged.connect(lambda _, b=box, r=row: self._treat(r, b.currentData()))
+            box = Qt.QComboBox(objectName=f"FMSkpMaterial_{i}")
+            box.setIconSize(QtCore.QSize(30, 20))
+            box.setSizeAdjustPolicy(Qt.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumContentsLength(11)
+            box.view().setMinimumWidth(240)
+            known = self.library.known.get(row["name"])
+            if known in KINDS or known in self.library.all():
+                self.kinds[row["name"]], recalled = known, recalled + (known != row["kind"])
+            self._list_materials(box, row)
+            box.activated.connect(lambda _, b=box, r=row: self.guard(self._treat, r, b))
             self.materials.setCellWidget(i, 1, box)
             if i < 16:
                 self._offer(row["name"], row["name"], row["color"])
+        if recalled:
+            self.confirm.setText(self.confirm.text() + "\n" + tr(
+                f"{recalled} remembered from earlier files. Update the small pictures to see them.", f"已沿用以前确认的 {recalled} 项，更新小图即可查看。",
+                f"已沿用以前確認的 {recalled} 項，更新小圖即可查看。"))
+
+    def _list_materials(self, box, row):
+        """The best guess first, then materials of that type, then the other types of surface."""
+        box.clear()
+        chosen, guess = self.kinds.get(row["name"]), row["kind"]
+        sure = guess is None or row.get("why") == "name" or chosen == guess
+        box.addItem(tr(*KIND[guess]) + ("" if sure else tr("?", "？", "？")), guess)
+        materials = self.library.all()
+        group = materials[chosen]["group"] if chosen in materials else group_of(chosen or guess)
+        fitting = [k for k, v in materials.items() if v["group"] == group][:8]
+        for key in dict.fromkeys([*([chosen] if chosen in materials else []), *fitting]):
+            box.addItem(icon(key, materials[key]), material_name(key, materials[key], file_language()), key)
+        box.addItem(tr("More materials…", "更多材质…", "更多材質…"), MORE)
+        box.insertSeparator(box.count())
+        for key in (None, *KINDS):
+            if key != guess:
+                box.addItem(tr(*KIND[key]), key or NONE)
+        box.setCurrentIndex(max(0, box.findData(chosen)) if chosen else 0)
+        box.setToolTip(box.currentText())
 
     @staticmethod
     def _chip(colour):
@@ -370,11 +466,36 @@ class SkpPhotos(JobWindow):
         item.setCheckState(QtCore.Qt.Unchecked)
         self.repaint.addItem(item)
 
-    def _treat(self, row, kind):
-        if kind is None or kind == row["kind"]:
+    def _treat(self, row, box):
+        choice = box.currentData()
+        if choice == MORE:
+            self._list_materials(box, row)               # closing the window without a choice changes nothing
+            picker = MaterialPicker(self, self.library, row["name"], group=group_of(self.kinds.get(row["name"]) or row["kind"]),
+                                    current=self.kinds.get(row["name"]), project=self.project() if self.project else None)
+            picker.chosen.connect(lambda key: self._settle(row, box, key))
+            picker.show()
+            self.child = picker
+            return
+        self._settle(row, box, choice)
+
+    def _settle(self, row, box, choice):
+        """A choice is a confirmation, so it also holds for the next file that uses this name."""
+        if choice in (None, NONE):
             self.kinds.pop(row["name"], None)
+            self.library.remember(row["name"], None)
         else:
-            self.kinds[row["name"]] = kind
+            self.kinds[row["name"]] = choice
+            self.library.remember(row["name"], choice)
+        self._list_materials(box, row)
+        self.offer_own.setVisible(self.kind.currentData() == "tour" and bool(self.library.own or self.library.pictures))
+
+    def _mean(self, material):
+        """One colour that stands for a material in the tour's list."""
+        if "recipe" in material:
+            return recipes.face(material["recipe"])
+        image = QtGui.QImage(str(material["picture"])).scaled(
+            1, 1, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
+        return image.pixelColor(0, 0).name()
 
     def _make(self):
         job = self.order()
@@ -457,7 +578,7 @@ class TourReady(Qt.QDialog):
             self.status.setText(tr("Saved", "已保存", "已儲存") + "  ·  " + saved.name)
 
 
-def show_skp_photos(parent, executable, source, cache):
-    window = SkpPhotos(parent, executable, source, cache)
+def show_skp_photos(parent, executable, source, cache, project=None):
+    window = SkpPhotos(parent, executable, source, cache, project=project)
     window.show()
     return window

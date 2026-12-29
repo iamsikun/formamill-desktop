@@ -296,6 +296,20 @@ class InspectorView(Qt.QScrollArea):
         combo.activated.connect(lambda _i: combo.currentData() != current and on_change(combo.currentData()))
         return combo
 
+    def _finish(self, surface, choice, caption, current):
+        if choice != visuals.MORE:
+            self.apply([visuals.finish_command(surface, choice)], "Change finish")
+            return
+        from ...render.library import Library            # opened only on request, so the panel stays quick
+        from .material_picker import MaterialPicker
+        library = Library()
+        picker = MaterialPicker(self.window(), library, caption, group="stone" if surface == "counter" else "wood", current=current,
+                                project=(self.shell.context.project() or {}).get("materials"), pictures=False)
+        picker.chosen.connect(lambda key: self.apply(visuals.material_commands(surface, key, library), "Change finish", desktop=True))
+        picker.finished.connect(lambda _: self.refresh(force=True))
+        picker.show()
+        self.picker = picker
+
     def _look_section(self, p, lang):
         v = visuals.look_view(p, lang)
         look = Section(ui_text("vis.look"))
@@ -314,10 +328,9 @@ class InspectorView(Qt.QScrollArea):
         strips.editingFinished.connect(lambda: strips.value() not in (-1, v["cabinet_light"]) and self.apply(
             [visuals.look_command(cabinet_light=strips.value())], "Change cabinet lights"))
         look.row(ui_text("vis.strips"), strips)
-        options = visuals.finish_choices(lang)
         for surface, caption, current in v["finishes"]:
-            look.row(caption, self._choice(options, current, lambda k, surface=surface: self.apply(
-                [visuals.finish_command(surface, k)], "Change finish"), f"FMFinish_{surface}"))
+            look.row(caption, self._choice(visuals.finish_choices(lang, p, current), current, lambda k, surface=surface, caption=caption, current=current:
+                                           self._finish(surface, k, caption, current), f"FMFinish_{surface}"))
         look.body.addWidget(label(ui_text("vis.look.hint"), "hint", wrap=True))
         self.layout_.addWidget(look)
         rows = visuals.item_rows(p, lang)
@@ -542,12 +555,12 @@ class InspectorView(Qt.QScrollArea):
         """Finish, handle, legs and trim. Collapsed to one line, so selecting a cabinet builds no extra controls."""
         lang = language_code()
         rows = visuals.fittings_view(p, iid, lang)
-        finishes = visuals.finish_choices(lang)
         finish = p.get("look", {}).get("finishes", {}).get(iid, {}).get("finish", "default")
+        finishes = visuals.finish_choices(lang, p, finish)
 
         def build(section):
-            section.row(ui_text("vis.finish"), self._choice(finishes, finish, lambda k: self.apply(
-                [visuals.finish_command(iid, k)], "Change finish"), "FMFinish_cabinet"))
+            section.row(ui_text("vis.finish"), self._choice(finishes, finish, lambda k: self._finish(iid, k, iid, finish),
+                                                               "FMFinish_cabinet"))
             for row in rows:
                 control = self._choice(row["choices"], row["model"], lambda k, part=row["part"]: self._edit(
                     p, iid, lambda s: visuals.fitting_command(p, iid, part, k, s), "Change fittings"), f"FMFitting_{row['part']}")

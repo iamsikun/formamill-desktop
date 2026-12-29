@@ -11,6 +11,9 @@ from ..tokens import STUDIO
 from . import theme
 from ...render import ASPECTS, FINISHES, LIGHTS, LONG_EDGE, PRESETS, SLOTS, VIEWS, boards, dimensions, settings, slot
 from ...render.aisle import find_aisle
+from ...render.library import BUILTIN, words
+from .material_picker import icon as material_icon
+from .render_share import file_language
 from .render_session import RenderSession, copy_output
 from .render_widgets import ASSETS, Preview, combo, inspect_photo, photo_font, plain, spin, surface_swatches, title, tr
 
@@ -245,6 +248,10 @@ class Studio(Qt.QDialog, RenderSession):
         self.target = combo(dict.fromkeys(targets), next(iter(self.overrides), None), "target")
         surfaces.addRow(tr("Surface", "应用范围", "套用範圍"), self.target)
         self.finish = combo(["", *FINISHES, "sample"], "", "finish")
+        own = (self.compiled.get("visual") or {}).get("materials", {})
+        for key, material in {**own, **BUILTIN}.items():
+            if self.finish.findData(key) < 0:
+                self.finish.addItem(material_icon(key, material), words(key, material, file_language()), key)
         self.finish.setEnabled(bool(targets))
         surface_swatches(self.finish)
         self.finish.setItemText(0, tr("Inherit", "沿用原设置", "沿用原設定"))

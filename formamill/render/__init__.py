@@ -7,8 +7,9 @@ import re
 
 from ..agent_commands import BOOL, ID, array, check, choices, number, record
 from ..domain import DesignError
-from ..models import FINISH_NAMES, LIGHTS
+from ..models import FINISH_NAMES, LIGHTS, is_finish
 
+MATERIAL = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 TONES = ("photo", "true")                # the curves are in tone.py, which needs NumPy
 
 PRESETS = {
@@ -27,7 +28,8 @@ DEFAULTS = {"preset": "daylight", "quality": "standard", "aspect": "16:9",
             "key": "left", "light": "noon", "tone": "photo", "finishes": [], "isolate": False, "product_mask": False, "facts": False}
 FINISH = record({"target": {**ID, "maxLength": 160,
                              "description": "fronts, body, counter, material SKU, module ID or exact part_id."},
-                 "finish": choices(*FINISHES)},
+                 "finish": {"type": "string", "minLength": 2, "maxLength": 48,
+                            "description": "One of " + ", ".join(FINISHES) + ", or a material ID."}},
                 {"color": {"type": "string", "minLength": 7, "maxLength": 7,
                            "description": "#RRGGBB in sRGB. For wood or stone this tints the grain."},
                  "roughness": number(0.05, 1, "number"),
@@ -52,7 +54,7 @@ SCHEMA = record({}, {
 # The only place a file-backed finish can be chosen is the local desktop/CLI. In particular,
 # there is no filename, URL or asset reference for an external client to substitute.
 LOCAL_SCHEMA = deepcopy(SCHEMA)
-LOCAL_SCHEMA["properties"]["finishes"]["items"]["properties"]["finish"] = choices(*FINISHES, "sample")
+LOCAL_SCHEMA["properties"]["finishes"]["items"]["properties"]["finish"] = {"type": "string", "minLength": 2, "maxLength": 48}
 LOCAL_SCHEMA["properties"]["sample_width_mm"] = number(50, 10000)
 _VECTOR = array(number(-1.000001, 1.000001, "number"), 3, 3)
 LOCAL_SCHEMA["properties"]["canvas_view"] = record({"back": _VECTOR, "up": _VECTOR, "orthographic": BOOL})
@@ -133,7 +135,13 @@ def settings(options=None, compiled=None, *, local=False):
         result.setdefault("sample_width_mm", 1200)
     elif "sample_width_mm" in result:
         raise DesignError("Apply the local material sample to a surface first.")
+
+    materials = (compiled.get("visual") or {}).get("materials", {}) if compiled is not None else None
     for item in result["finishes"]:
+        # Without the project only the form can be checked. The render itself always has the project.
+        if not (local and item["finish"] == "sample" or is_finish(item["finish"], materials or ())
+                or materials is None and MATERIAL.match(item["finish"])):
+            raise DesignError("Choose a listed finish or a material of this project.")
         if "color" in item and not re.fullmatch("#[0-9a-fA-F]{6}", item["color"]):
             raise DesignError("Use an sRGB colour such as #B58965.")
         if item["target"] in targets:

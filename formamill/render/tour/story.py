@@ -17,9 +17,9 @@ POINT = array(number(-500, 500, "number"), 3, 3)
 PLACE = record({}, {"camera": ID, "scene": number(0, 999), "eye": POINT, "target": POINT, "name": NAME, "caption": CAPTION})
 SCHEMA = record({}, {
     "title": {"type": "string", "maxLength": 80}, "language": choices(*LANGUAGES), "places": array(PLACE, 0, MAX_PLACES),
-    "finishes": array({"type": "string", "maxLength": 200}, 0, 6), "names": BOOL, "apart": BOOL,
+    "finishes": array({"type": "string", "maxLength": 200}, 0, 6), "names": BOOL, "apart": BOOL, "measure": BOOL,
     "note": {"type": "string", "maxLength": 200}, "answer": BOOL})
-DEFAULTS = {"title": "", "language": "zh", "places": [], "finishes": [], "names": False, "apart": False, "note": "", "answer": True}
+DEFAULTS = {"title": "", "language": "zh", "places": [], "finishes": [], "names": False, "apart": False, "measure": False, "note": "", "answer": True}
 VIEW = {"zh": "视角", "zh-Hant": "視角", "en": "View"}
 GENERIC = re.compile(r"(?:scene|cena|escena|page|view|场景|場景|页面|cảnh)?[\s_#-]*\d*", re.I)
 NUMBER = re.compile(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in|inch(?:es)?|毫米|公厘|厘米|公分|米|公尺|英寸|吋)?(?![a-z\d])", re.I)

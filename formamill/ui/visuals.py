@@ -36,6 +36,10 @@ add({
     "vis.sum.removed": ("{id}: {name} removed", "{id}：移除{name}", "{id}：移除{name}"),
     "vis.sum.set": ("{what} → {name}", "{what} → {name}", "{what} → {name}"),
     "vis.sum.model": ("model “{name}” designed", "已设计模型“{name}”", "已設計模型「{name}」"),
+    "vis.sum.material": ("material “{name}” made", "已制作材质“{name}”", "已製作材質「{name}」"),
+    "vis.sum.unmaterial": ("material “{name}” removed", "已移除材质“{name}”", "已移除材質「{name}」"),
+    "vis.sum.set_materials": ("material {id} changed", "材质 {id} 已调整", "材質 {id} 已調整"),
+    "vis.more": ("More materials…", "更多材质…", "更多材質…"),
     "vis.sum.set_room": ("room for photos updated", "拍摄房间已更新", "拍攝房間已更新"),
     "vis.sum.set_lights": ("photo light {id}", "拍摄灯具 {id}", "拍攝燈具 {id}"),
     "vis.sum.set_cameras": ("saved camera {id}", "已存镜头 {id}", "已存鏡頭 {id}"),
@@ -51,6 +55,10 @@ ELEVATION = {"std.pendant": 1_650_000, "std.hood": 1_500_000, "std.mirror": 1_10
 
 
 def term(key, lang="en"):
+    if key not in LABELS:
+        from ..render.library import BUILTIN
+        if key in BUILTIN:
+            return BUILTIN[key]["label"][_LANG.get(lang, 0)]
     names = LABELS.get(key, (key,))
     return names[min(_LANG.get(lang, 0), len(names) - 1)]
 
@@ -71,8 +79,16 @@ def look_view(p, lang="en"):
                          for s in ("fronts", "body", "counter")]}
 
 
-def finish_choices(lang="en"):
-    return [("default", text("vis.default", lang)), *((k, term(k, lang)) for k in models.FINISH_NAMES)]
+MORE = ":more"                           # opens the material picker
+
+
+def finish_choices(lang="en", p=None, current=None):
+    """The project's own materials come right after its default. A chosen built-in material is listed too."""
+    own = [(k, m["label"]) for k, m in (p or {}).get("materials", {}).items()]
+    known = {"default", *models.FINISH_NAMES, *(k for k, _ in own)}
+    extra = [(current, term(current, lang))] if current and current not in known else []
+    more = [(MORE, text("vis.more", lang))] if p is not None else []
+    return [("default", text("vis.default", lang)), *own, *extra, *((k, term(k, lang)) for k in models.FINISH_NAMES), *more]
 
 
 def item_rows(p, lang="en"):
@@ -94,6 +110,13 @@ def fittings_view(p, iid, lang="en"):
 def fitting_command(p, iid, part, model, scope=None):
     from .inspector import scope_args
     return {"action": "SetFitting", "target": iid, "part": part, "model": model, **scope_args(p, iid, scope)}
+
+
+def material_commands(surface, key, library):
+    """Use a material from the picker. An own one is copied into the project, so the file works on another computer."""
+    from ..render.library import BUILTIN
+    copy = [] if key in BUILTIN else [{"action": "ImportMaterial", "id": key, "material": library.own[key]}]
+    return [*copy, finish_command(surface, key)]
 
 
 def finish_command(surface, finish):
@@ -168,7 +191,7 @@ def effects(fields):
         elif "fittings" in path:
             at = path.index("fittings")
             fittings |= {(path[1], path[at + 1])} if len(path) > at + 1 else {(path[1], k) for v in values for k in v}
-        elif path[0] in ("look", "staging"):
+        elif path[0] in ("look", "staging", "materials"):
             look += 1
     return {"items": len(items), "fittings": len(fittings), "look": look}
 
@@ -198,6 +221,11 @@ def summary_parts(fields, lang="en"):
         if path[0] == "models" and len(path) <= 2 and isinstance(after, dict):
             for m in (after.values() if len(path) == 1 else [after]):
                 parts.append(text("vis.sum.model", lang, name=m["label"]))
+        elif path[0] == "materials" and len(path) <= 2 and isinstance(after or before, dict):
+            for m in ((after or before).values() if len(path) == 1 else [after or before]):
+                parts.append(text("vis.sum.material" if after else "vis.sum.unmaterial", lang, name=m["label"]))
+        elif path[0] == "materials":
+            touched[("materials", path[1])] = None
         elif path[0] == "decor" and len(path) <= 2:
             for value, key in ((after, "vis.sum.added"), (before, "vis.sum.removed")):
                 entries = (value or {}).items() if len(path) == 1 else [(path[1], value)] if value else []
